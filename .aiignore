@@ -1,0 +1,13 @@
+node_modules/
+dist/
+dist-ssr/
+release/
+android/
+build/
+.git/
+package-lock.json
+public/*.png
+src/assets/
+*.png
+*.ico
+*.jpg
