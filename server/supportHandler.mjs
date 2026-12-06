@@ -182,11 +182,11 @@ export function queryKnowledgeBase(rawQuery = "") {
 export const DEFAULT_VERCEL_URL =
   process.env.CURATECH_APP_URL ||
   (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "") ||
-  "https://cura-tech-multi-branch.vercel.app";
+  "https://curatech-multi-branch.vercel.app";
 
 export const INSTALLER_BASE_URL = (process.env.INSTALLER_BASE_URL || process.env.VITE_INSTALLER_BASE_URL || "").replace(/\/+$/, "");
 
-export const GITHUB_REPO = "kumaranj2001-stack/cura-tech-multi-branch";
+export const GITHUB_REPO = "kumaranj2001-stack/curatech-multi-branch";
 export const GITHUB_RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases`;
 export const GITHUB_ACTIONS_URL = `https://github.com/${GITHUB_REPO}/actions/workflows/build-native-apps.yml`;
 

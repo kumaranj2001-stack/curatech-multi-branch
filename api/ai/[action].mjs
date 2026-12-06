@@ -31,10 +31,10 @@ export default async function handler(req, res) {
       const status = err?.statusCode || 500;
       return res.status(status).json({
         success: false,
-        error: status >= 500 ? "AI request failed. Please verify backend configuration." : err?.message || "Invalid AI request",
+        error: status >= 500 ? "Document parser request failed. Please verify backend configuration." : err?.message || "Invalid parser request",
       });
     }
   }
 
-  return res.status(404).json({ success: false, error: `Unknown AI action "${action}".` });
+  return res.status(404).json({ success: false, error: `Unknown parser action "${action}".` });
 }

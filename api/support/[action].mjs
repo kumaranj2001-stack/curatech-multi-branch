@@ -11,7 +11,7 @@ export default async function handler(req, res) {
   const action = Array.isArray(req.query?.action) ? req.query.action[0] : req.query?.action || "";
   const origin =
     (typeof req.query?.origin === "string" && req.query.origin) ||
-    `https://${req.headers["x-forwarded-host"] || req.headers.host || "cura-tech-multi-branch.vercel.app"}`;
+    `https://${req.headers["x-forwarded-host"] || req.headers.host || "curatech-multi-branch.vercel.app"}`;
 
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -21,7 +21,8 @@ export default async function handler(req, res) {
     return res.status(204).end();
   }
 
-  if (action === "kb" && req.method === "GET") {
+  if (action === "kb" && (req.method === "GET" || req.method === "HEAD")) {
+    if (req.method === "HEAD") return res.status(200).end();
     return res.status(200).json({
       success: true,
       whatsapp: {
@@ -48,7 +49,8 @@ export default async function handler(req, res) {
     }
   }
 
-  if (action === "desktop-releases" && req.method === "GET") {
+  if (action === "desktop-releases" && (req.method === "GET" || req.method === "HEAD")) {
+    if (req.method === "HEAD") return res.status(200).end();
     const { _internalBlobs, ...publicReleases } = await getDesktopReleases(origin);
     return res.status(200).json({ success: true, ...publicReleases });
   }

@@ -159,9 +159,9 @@ const GRN: React.FC = () => {
         <div className="flex items-center gap-1.5">
           <span>{g.invoiceNumber}</span>
           {g.aiExtracted && (
-            <Badge tone="blue" title={`AI Parsed (${g.modelUsed || "Multimodal LLM"})`}>
-              AI
-            </Badge>
+            <span title="Imported from supplier invoice document">
+              <Badge tone="blue">Imported</Badge>
+            </span>
           )}
         </div>
       </Td>
@@ -203,7 +203,7 @@ const GRN: React.FC = () => {
           <div>
             <span className="text-slate-400">Invoice:</span> {g.invoiceNumber} · {fmtDate(g.date)}
             {g.aiExtracted && (
-              <span className="ml-1.5"><Badge tone="blue">AI</Badge></span>
+              <span className="ml-1.5"><Badge tone="blue">Imported</Badge></span>
             )}
           </div>
           <div><span className="text-slate-400">Items:</span> {g.items.length} · <span className="text-slate-400">By:</span> {g.createdBy}</div>
@@ -282,7 +282,7 @@ const GRN: React.FC = () => {
                   <span className="font-semibold">📄 Attached Supplier Invoice:</span>
                   <span className="font-mono">{view.attachedInvoiceName}</span>
                 </div>
-                <Badge tone="green">{view.modelUsed ? `AI Parsed (${view.modelUsed})` : "AI Parsed"}</Badge>
+                <Badge tone="green">Invoice Imported</Badge>
               </div>
             )}
 

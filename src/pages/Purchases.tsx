@@ -2,7 +2,7 @@ import React, { useMemo, useState, useEffect, useRef } from "react";
 import { useStore, uid } from "../store/store";
 import {
   PackagePlus, Trash2, Save, RotateCcw, Search, Plus, Minus, ReceiptText, Layers, Percent, IndianRupee,
-  Upload, FileSpreadsheet, FileText, Loader2, Sparkles, Pencil, CheckCircle2, Eye, X, AlertCircle,
+  Upload, FileSpreadsheet, FileText, Loader2, Pencil, CheckCircle2, Eye, X, AlertCircle,
 } from "lucide-react";
 import { Card, CardBody, Button, Input, Label, Select, Modal, Badge } from "../components/ui";
 import { flashToast, fmtCurrency } from "../utils/helpers";
@@ -171,7 +171,7 @@ const Purchases: React.FC = () => {
   const [flash, setFlash] = useState("");
   const notify = (m: string) => { setFlash(m); window.setTimeout(() => setFlash(""), 2600); };
 
-  /* ── AI Intelligent Invoice Parser (Multimodal LLM) state ── */
+  /* ── Supplier Invoice Document Parser state ── */
   const [importing, setImporting] = useState(false);
   const [importStatus, setImportStatus] = useState("");
   const [dragOver, setDragOver] = useState(false);
@@ -231,12 +231,12 @@ const Purchases: React.FC = () => {
       .slice(0, 15);
   }, [productQuery, line.name, inventoryMedicines]);
 
-  /* Handle file upload using OpenRouter Multimodal LLM */
+  /* Handle supplier invoice file upload & parsing */
   const onFiles = async (files: FileList | null) => {
     const f = files?.[0];
     if (!f) return;
     setImporting(true);
-    setImportStatus("Uploading & analyzing supplier invoice with Multimodal LLM...");
+    setImportStatus("Uploading & parsing supplier invoice document...");
 
     try {
       const compactMeds = inventoryMedicines.map((m) => ({ name: m.name, gst: m.gst }));
@@ -263,11 +263,11 @@ const Purchases: React.FC = () => {
       setVerifiedSupplierId(supId);
 
       setAttachedFileName(f.name);
-      setAiModelUsed(parsed.modelUsed || "Gemini 2.5 Flash");
+      setAiModelUsed("Document Parser");
       setIsAiExtracted(true);
       setReviewModalOpen(true);
 
-      flashToast(`✓ ${parsed.items.length} items extracted from "${f.name}" using ${parsed.modelUsed || "Multimodal LLM"}`);
+      flashToast(`✓ ${parsed.items.length} items extracted from "${f.name}"`);
     } catch (err) {
       console.error("Document parsing error:", err);
       flashToast(err instanceof Error ? err.message : "Could not parse supplier invoice document", "warn");
@@ -808,7 +808,7 @@ const Purchases: React.FC = () => {
     setData((d) => ({ ...d, grns: [grn, ...d.grns], counters: { ...d.counters, grn: newCounter } }));
     log(
       "GRN_CREATE",
-      `${grn.number} from ${sup?.name || grn.supplierName} — ${items.length} lines, total ${cur(agg.purchaseTotal)}${attachedFileName ? ` (AI Parsed: ${attachedFileName})` : ""}`
+      `${grn.number} from ${sup?.name || grn.supplierName} — ${items.length} lines, total ${cur(agg.purchaseTotal)}${attachedFileName ? ` (Imported: ${attachedFileName})` : ""}`
     );
     notify(`✓ ${grn.number} saved & sent for approval`);
 
@@ -857,7 +857,7 @@ const Purchases: React.FC = () => {
             <div>
               <h2 className="text-lg font-extrabold tracking-tight">GRN Entry — Purchase Receipt</h2>
               <p className="text-xs text-sky-100">
-                AI Multimodal Document Parsing · Auto-normalization · Manual verification before approval
+                Invoice Document Import · Line-item Normalization · Manual verification before approval
               </p>
             </div>
           </div>
@@ -917,21 +917,21 @@ const Purchases: React.FC = () => {
                       : "bg-white dark:bg-slate-700 text-sky-600 dark:text-sky-300 border border-slate-200 dark:border-slate-600"
                   }`}
                 >
-                  {importing ? <Loader2 className="w-5 h-5 animate-spin" /> : <Sparkles className="w-5 h-5 text-amber-500" />}
+                  {importing ? <Loader2 className="w-5 h-5 animate-spin" /> : <Upload className="w-5 h-5 text-sky-600" />}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-bold text-slate-800 dark:text-slate-100">
-                      {importing ? "AI Intelligent Invoice Parser Running..." : "Attach Supplier Invoice (PDF or Excel)"}
+                      {importing ? "Parsing Supplier Invoice..." : "Attach Supplier Invoice (PDF or Excel)"}
                     </span>
                     <span className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-700 dark:text-sky-300 bg-sky-100 dark:bg-sky-900/50 px-2 py-0.5 rounded-full uppercase tracking-wider">
-                      <Sparkles className="w-3 h-3 text-amber-500" /> Multimodal LLM
+                      <FileText className="w-3 h-3 text-sky-600" /> Auto-Extract
                     </span>
                   </div>
                   <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
                     {importing
                       ? importStatus || "Processing document & extracting product lines..."
-                      : "Drop a supplier invoice here or click to browse — multimodal LLM extracts & normalizes product line items automatically"}
+                      : "Drop a supplier invoice here or click to browse — extracts and formats product line items for review"}
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -956,7 +956,7 @@ const Purchases: React.FC = () => {
                 <div>
                   <div className="text-xs font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-2">
                     <span>Attached Invoice: {attachedFileName}</span>
-                    {aiModelUsed && <Badge tone="green">{aiModelUsed}</Badge>}
+                    {attachedFileName && <Badge tone="green">Imported</Badge>}
                   </div>
                   <div className="text-[11px] text-emerald-700 dark:text-emerald-400">
                     Product line items extracted and normalized. Verify values below before saving the final GRN.
@@ -1958,11 +1958,11 @@ const Purchases: React.FC = () => {
         </Card>
       </div>
 
-      {/* ━━━━━━ AI Document Verification & Normalization Modal ━━━━━━ */}
+      {/* ━━━━━━ Invoice Document Verification & Normalization Modal ━━━━━━ */}
       <Modal
         open={reviewModalOpen}
         onClose={() => setReviewModalOpen(false)}
-        title="AI Invoice Document Verification & Normalization"
+        title="Invoice Document Verification & Normalization"
         size="xl"
       >
         <div className="space-y-4">
@@ -1970,15 +1970,15 @@ const Purchases: React.FC = () => {
           <div className="rounded-xl bg-gradient-to-r from-sky-50 via-emerald-50 to-sky-50 dark:from-slate-800 dark:via-slate-800/80 dark:to-slate-800 border border-sky-100 dark:border-slate-700 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div className="flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-amber-500" />
+                <FileText className="w-5 h-5 text-sky-600" />
                 <span className="font-bold text-slate-800 dark:text-slate-100 text-sm">
                   {attachedFileName}
                 </span>
-                <Badge tone="green">{aiModelUsed || "Gemini 2.5 Flash"}</Badge>
+                <Badge tone="green">Extracted</Badge>
                 {extractedInvoice?.backendUsed && <Badge tone="blue">Backend Engine</Badge>}
               </div>
               <span className="text-xs text-slate-500">
-                Semantic analysis performed. Verify extracted invoice fields and product line items before populating.
+                Verify extracted invoice fields and product line items before populating.
               </span>
             </div>
 

@@ -115,7 +115,7 @@ function normalizeDateStr(dStr: unknown, isExpiry = false): string {
 }
 
 /**
- * Server-proxied AI completion helper (all API keys stay abstracted on the backend).
+ * Server-proxied document completion helper (all API keys stay abstracted on the backend).
  */
 async function callBackendAiProxy(
   file: File,
@@ -133,7 +133,7 @@ async function callBackendAiProxy(
     file.type.includes("excel") ||
     file.type === "text/csv";
 
-  onStatusChange?.("Preparing document for multimodal LLM...");
+  onStatusChange?.("Preparing invoice document for extraction...");
 
   const compactSuppliers = existingSuppliers.slice(0, 100).map((s) => ({ id: s.id, name: s.name }));
   const compactMedicines = existingMedicines.slice(0, 300).map((m) => ({ name: m.name, gst: m.gst }));
@@ -239,7 +239,7 @@ Output STRICTLY valid JSON:
   "items": [...]
 }`;
 
-  onStatusChange?.("Querying secure server AI proxy...");
+  onStatusChange?.("Processing invoice via server parser...");
 
   async function queryModel(modelName: string) {
     const proxyRes = await fetch("/api/ai/chat", {
@@ -257,11 +257,11 @@ Output STRICTLY valid JSON:
     });
 
     if (!proxyRes.ok) {
-      throw new Error(`Backend AI proxy returned HTTP ${proxyRes.status}`);
+      throw new Error(`Server parser returned HTTP ${proxyRes.status}`);
     }
     const json = await proxyRes.json();
     if (!json.choices?.[0]?.message?.content) {
-      throw new Error("Backend AI proxy returned an empty completion.");
+      throw new Error("Server parser returned an empty response.");
     }
     return {
       content: json.choices[0].message.content,
@@ -277,8 +277,8 @@ Output STRICTLY valid JSON:
     resultData = r.content;
     modelUsed = r.modelUsed;
   } catch (err) {
-    console.warn("Primary client model failed, attempting fallback:", err);
-    onStatusChange?.("Switching to secondary multimodal model...");
+    console.warn("Primary parser attempt failed, attempting fallback:", err);
+    onStatusChange?.("Retrying with secondary document parser...");
     const r = await queryModel(FALLBACK_MODEL);
     resultData = r.content;
     modelUsed = r.modelUsed;
@@ -378,7 +378,7 @@ Output STRICTLY valid JSON:
 /**
  * Main parser function:
  * 1. Tries backend invoice parser endpoints (`/api/parse-invoice`).
- * 2. Falls back to server AI proxy (`/api/ai/chat`).
+ * 2. Falls back to server document parser (`/api/ai/chat`).
  * 3. If backend is offline/unconfigured, falls back to local heuristic parser.
  */
 export async function parseSupplierInvoice({
@@ -426,13 +426,13 @@ export async function parseSupplierInvoice({
         }
       }
     } catch {
-      // Continue to next endpoint or server AI proxy
+      // Continue to next endpoint or fallback parser
     }
   }
 
-  // 2. Try server-proxied multimodal LLM call
+  // 2. Try server-proxied document parser call
   try {
-    onStatusChange?.("Processing document with server AI proxy...");
+    onStatusChange?.("Processing document with server parser...");
     const result = await callBackendAiProxy(
       file,
       base64Data,
@@ -443,10 +443,10 @@ export async function parseSupplierInvoice({
     onStatusChange?.("✓ Successfully extracted line items");
     return result;
   } catch (clientAiErr) {
-    console.warn("Server AI parser unavailable, using heuristic parser:", clientAiErr);
+    console.warn("Server parser unavailable, using local parser:", clientAiErr);
 
     // 3. Fallback to heuristic parser
-    onStatusChange?.("AI parsing unavailable, falling back to local document engine...");
+    onStatusChange?.("Using local document parser...");
     try {
       const localResult = await parseImportFile(file);
       const allBatches = localResult.items.map((it) => it.batch);

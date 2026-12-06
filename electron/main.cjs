@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const appConfig = require("./config.json");
 
 const APP_TITLE = "CuraTech Pharmacy Management System";
-const REMOTE_URL = (process.env.CURATECH_APP_URL || appConfig.vercelUrl || "https://cura-tech-multi-branch.vercel.app").replace(/\/+$/, "");
+const REMOTE_URL = (process.env.CURATECH_APP_URL || appConfig.vercelUrl || "https://curatech-multi-branch.vercel.app").replace(/\/+$/, "");
 
 function resolveAsset(...segments) {
   const appBase = app.isPackaged ? app.getAppPath() : path.join(__dirname, "..");

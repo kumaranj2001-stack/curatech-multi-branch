@@ -26,14 +26,14 @@ export async function proxyOpenRouterChat(rawPayload = {}, originReferer = "") {
 
   const effectiveKey = getSealedOpenRouterKey();
   if (!effectiveKey) {
-    const err = new Error("Server AI service is not configured.");
+    const err = new Error("Server document parser service is not configured.");
     err.statusCode = 503;
     throw err;
   }
 
   const referer =
     originReferer ||
-    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "https://cura-tech-multi-branch.vercel.app");
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "https://curatech-multi-branch.vercel.app");
 
   return openRouterCircuitBreaker.execute(async () => {
     return retryWithBackoff(async () => {
@@ -47,12 +47,12 @@ export async function proxyOpenRouterChat(rawPayload = {}, originReferer = "") {
             Authorization: `Bearer ${effectiveKey}`,
             "Content-Type": "application/json",
             "HTTP-Referer": referer,
-            "X-Title": "CuraTech Pharma AI Proxy",
+            "X-Title": "CuraTech Pharma Document Proxy",
           },
           body: JSON.stringify({ model, messages, max_tokens, temperature }),
         });
         if (!resp.ok) {
-          throw new Error(`AI upstream service returned HTTP ${resp.status}`);
+          throw new Error(`Parser upstream service returned HTTP ${resp.status}`);
         }
         return await resp.json();
       } finally {

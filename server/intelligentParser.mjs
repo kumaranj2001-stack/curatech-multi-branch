@@ -100,7 +100,7 @@ export function validateBatchNumber({
 }
 
 /**
- * Multimodal LLM prompt explicitly commanding semantic analysis of column headers,
+ * Document parser prompt explicitly commanding semantic analysis of column headers,
  * field values, layout patterns, and strict anti-confusion rules for batch vs serial numbers.
  */
 function buildSystemPrompt() {
@@ -257,7 +257,7 @@ function normalizeDateStr(dStr, isExpiry = false) {
 }
 
 /**
- * Main parser function to process an invoice document with OpenRouter multimodal LLM.
+ * Main parser function to process an invoice document via server parser.
  */
 export async function parseInvoiceDocument({
   fileBuffer,
@@ -394,7 +394,7 @@ Correctly map all column headers and data fields for:
             headers: {
               Authorization: `Bearer ${effectiveKey}`,
               "Content-Type": "application/json",
-              "HTTP-Referer": process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "https://cura-tech-multi-branch.vercel.app",
+              "HTTP-Referer": process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "https://curatech-multi-branch.vercel.app",
               "X-Title": "CuraTech Pharma GRN Intelligent Parser",
             },
             body: JSON.stringify({
@@ -428,7 +428,7 @@ Correctly map all column headers and data fields for:
           const data = await res.json();
           const content = data.choices?.[0]?.message?.content;
           if (!content) {
-            throw new Error("No response content received from multimodal LLM.");
+            throw new Error("No response content received from document parser.");
           }
 
           return { content, modelUsed: data.model || selectedModel };

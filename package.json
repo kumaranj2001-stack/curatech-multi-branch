@@ -1,7 +1,7 @@
 {
   "name": "curatech-pharmacy",
   "description": "CuraTech Pharmacy Management System",
-  "homepage": "https://cura-tech-multi-branch.vercel.app",
+  "homepage": "https://curatech-multi-branch.vercel.app",
   "author": "CuraTech Pharmacy",
   "private": true,
   "version": "1.0.0",
@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "server": "node server/index.mjs",
     "electron:start": "npx --yes electron .",

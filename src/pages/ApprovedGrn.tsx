@@ -435,7 +435,7 @@ export const ApprovedGrn: React.FC = () => {
                     <Td>
                       <div className="flex items-center gap-1.5">
                         <span className="font-mono text-xs">{g.invoiceNumber}</span>
-                        {g.aiExtracted && <Badge tone="blue">AI</Badge>}
+                        {g.aiExtracted && <Badge tone="blue">Imported</Badge>}
                       </div>
                     </Td>
                     <Td>{g.items.length}</Td>
@@ -510,7 +510,7 @@ export const ApprovedGrn: React.FC = () => {
                   <span>📄 Supplier Invoice File:</span>
                   <span className="font-mono font-semibold">{viewGrn.attachedInvoiceName}</span>
                 </div>
-                {viewGrn.aiExtracted && <Badge tone="green">AI Processed</Badge>}
+                {viewGrn.aiExtracted && <Badge tone="green">Document Imported</Badge>}
               </div>
             )}
 

@@ -45,7 +45,7 @@ function grnIntelligentParserPlugin(): Plugin {
             } catch (err) {
               res.statusCode = err && typeof err === "object" && "statusCode" in err ? Number(err.statusCode) || 500 : 500;
               res.setHeader("Content-Type", "application/json");
-              res.end(JSON.stringify({ success: false, error: "AI request failed." }));
+              res.end(JSON.stringify({ success: false, error: "Document parser request failed." }));
             }
           });
           return;

@@ -25,7 +25,7 @@ on:
       vercel_url:
         description: "Vercel Web Portal URL wrapped by Electron & Capacitor"
         required: false
-        default: "https://cura-tech-multi-branch.vercel.app"
+        default: "https://curatech-multi-branch.vercel.app"
       release_tag:
         description: "Optional GitHub Release tag (e.g. v1.0.0) to publish installers"
         required: false
@@ -81,7 +81,7 @@ jobs:
 
       - name: Configure Vercel Portal URL in electron/config.json
         env:
-          TARGET_VERCEL_URL: ${{ github.event.inputs.vercel_url || vars.VERCEL_APP_URL || 'https://cura-tech-multi-branch.vercel.app' }}
+          TARGET_VERCEL_URL: ${{ github.event.inputs.vercel_url || vars.VERCEL_APP_URL || 'https://curatech-multi-branch.vercel.app' }}
         run: |
           node -e "const fs=require('fs'); const p='electron/config.json'; const c=JSON.parse(fs.readFileSync(p,'utf8')); c.vercelUrl=process.env.TARGET_VERCEL_URL; fs.writeFileSync(p, JSON.stringify(c, null, 2));"
 
@@ -178,7 +178,7 @@ jobs:
 
       - name: Initialize & sync Capacitor Android project
         env:
-          CURATECH_APP_URL: ${{ github.event.inputs.vercel_url || vars.VERCEL_APP_URL || 'https://cura-tech-multi-branch.vercel.app' }}
+          CURATECH_APP_URL: ${{ github.event.inputs.vercel_url || vars.VERCEL_APP_URL || 'https://curatech-multi-branch.vercel.app' }}
         run: |
           if [ ! -d "android" ]; then npx cap add android; fi
           npx cap sync android

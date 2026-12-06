@@ -1,4 +1,4 @@
-const vercelUrl = process.env.CURATECH_APP_URL || "https://cura-tech-multi-branch.vercel.app";
+const vercelUrl = process.env.CURATECH_APP_URL || "https://curatech-multi-branch.vercel.app";
 const vercelHost = new URL(vercelUrl).host;
 
 const config = {

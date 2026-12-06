@@ -125,7 +125,7 @@ function matchLocalKb(rawQuery: string) {
   const query = rawQuery.trim().toLowerCase();
   if (!query) {
     return {
-      answer: "Hello! I'm the CuraTech Pharmacy Assistant. Ask me anything about GRN entries, generating sales orders/invoices, batch inventory, or GST filings.",
+      answer: "Welcome to CuraTech Support. Ask about GRN entries, generating sales orders/invoices, batch inventory, or GST filings.",
       primaryArticle: undefined as KbArticle | undefined,
       articles: LOCAL_KB.slice(0, 3),
       suggestions: [
@@ -381,7 +381,7 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
-const DEFAULT_VERCEL_URL = "https://cura-tech-multi-branch.vercel.app";
+const DEFAULT_VERCEL_URL = "https://curatech-multi-branch.vercel.app";
 const INSTALLER_CDN_BASE = (import.meta.env.VITE_INSTALLER_BASE_URL || "").replace(/\/+$/, "");
 
 interface DesktopReleaseItem {
@@ -943,7 +943,7 @@ export const SupportUtilities: React.FC = () => {
                 <div className="min-w-0">
                   <div className="font-semibold text-sm text-slate-800 dark:text-slate-100">Live Chat & Knowledge Base</div>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                    Interactive pharmacy assistant with built-in step-by-step guides for GRN entries, sales orders, and batch inventory.
+                    Interactive helpdesk with step-by-step guides for GRN entries, sales orders, and batch inventory.
                   </p>
                 </div>
               </div>
@@ -1056,7 +1056,7 @@ export const SupportUtilities: React.FC = () => {
             <div className="px-4 py-2.5 bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">CuraTech Guided Assistant</span>
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">CuraTech Support Desk</span>
               </div>
               <button
                 type="button"

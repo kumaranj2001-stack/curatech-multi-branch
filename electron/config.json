@@ -1,8 +1,8 @@
 {
   "appName": "CuraTech Pharmacy",
   "appId": "com.curatech.pharmacy",
-  "vercelUrl": "https://cura-tech-multi-branch.vercel.app",
-  "githubRepo": "kumaranj2001-stack/cura-tech-multi-branch",
+  "vercelUrl": "https://curatech-multi-branch.vercel.app",
+  "githubRepo": "kumaranj2001-stack/curatech-multi-branch",
   "window": {
     "width": 1366,
     "height": 840,
