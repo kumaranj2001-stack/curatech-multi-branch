@@ -314,6 +314,10 @@ export interface FeatureFlags {
   multiBranch?: boolean;
   supplierSelfRegistration?: boolean;
   doctorAddAdminAllowed?: boolean;
+  utilLiveChat?: boolean;
+  utilWhatsapp?: boolean;
+  utilNativeApps?: boolean;
+  utilGstFiling?: boolean;
 }
 
 /* ── Developer-controlled staff / account plans (mutually exclusive) ──── */
@@ -454,6 +458,10 @@ export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   multiBranch: true,
   supplierSelfRegistration: false,
   doctorAddAdminAllowed: false,
+  utilLiveChat: true,
+  utilWhatsapp: true,
+  utilNativeApps: true,
+  utilGstFiling: true,
 };
 
 export const getAuditRetentionDays = (flags: FeatureFlags): number | null => {

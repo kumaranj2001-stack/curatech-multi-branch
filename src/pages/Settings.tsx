@@ -9,7 +9,7 @@ import { parseBranchBackup } from "../store/store";
 import { firebaseConfig } from "../config/firebaseConfig";
 import Privacy from "./Privacy";
 import SupportUtilities from "../components/SupportUtilities";
-import { FileDown, Upload, Package, Filter, BarChart3, LayoutDashboard, QrCode, Loader2, ShieldCheck, CreditCard, AlertTriangle, Clock, Sliders, Trash2, Shield, Building2, Stethoscope, GitBranch, Store } from "lucide-react";
+import { FileDown, Upload, Package, Filter, BarChart3, LayoutDashboard, QrCode, Loader2, ShieldCheck, CreditCard, AlertTriangle, Clock, Sliders, Trash2, Shield, Building2, Stethoscope, GitBranch, Store, LifeBuoy } from "lucide-react";
 
 const Toggle: React.FC<{ on: boolean; onChange: (v: boolean) => void; label: string; hint?: string; disabled?: boolean }> = ({ on, onChange, label, hint, disabled }) => (
   <button
@@ -355,6 +355,29 @@ const FLAG_GROUPS: {
         },
       },
     ],
+  },
+];
+
+const OPERATIONAL_UTILITY_CONTROLS: { key: keyof FeatureFlags; label: string; hint: string }[] = [
+  {
+    key: "utilLiveChat",
+    label: "Live Chat & Knowledge Base",
+    hint: "Interactive pharmacy helpdesk chat and step-by-step workflow guides",
+  },
+  {
+    key: "utilWhatsapp",
+    label: "WhatsApp Helpdesk",
+    hint: "Direct WhatsApp escalation card and support chat shortcut",
+  },
+  {
+    key: "utilNativeApps",
+    label: "Native Apps & Web Portal",
+    hint: "Desktop installers (.exe, .msi, .dmg, .deb, .rpm), Android APK, and web portal card",
+  },
+  {
+    key: "utilGstFiling",
+    label: "GST Filing Utility",
+    hint: "GSTR-1 outward sales, GSTR-3B tax summaries, and GST return exports",
   },
 ];
 
@@ -1085,7 +1108,8 @@ const Settings: React.FC = () => {
             </span>
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {FLAG_GROUPS.map((g) => (
+            {FLAG_GROUPS.map((g) => {
+              const groupCard = (
               <div key={g.title} className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 bg-slate-50/60 dark:bg-slate-800/40">
                 <div className="flex items-center gap-2 mb-2.5">
                   <g.icon className="w-4 h-4 text-sky-600 dark:text-sky-400" />
@@ -1312,7 +1336,51 @@ const Settings: React.FC = () => {
                   </p>
                 ) : null}
               </div>
-            ))}
+              );
+
+              if (g.title === "Branch Controls") {
+                return (
+                  <div key={`${g.title}-column`} className="flex flex-col gap-4">
+                    {groupCard}
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 bg-slate-50/60 dark:bg-slate-800/40 flex-1 flex flex-col justify-between">
+                      <div>
+                        <div className="flex items-center justify-between gap-2 mb-2.5">
+                          <div className="flex items-center gap-2">
+                            <LifeBuoy className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+                            <span className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                              Operational Utilities
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-semibold text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-900/30 px-2 py-0.5 rounded-full border border-sky-200 dark:border-sky-800">
+                            All Roles
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 gap-2.5">
+                          {OPERATIONAL_UTILITY_CONTROLS.map((util) => (
+                            <Toggle
+                              key={util.key}
+                              on={flags[util.key] !== false}
+                              label={util.label}
+                              hint={util.hint}
+                              onChange={(v) => {
+                                setFlag(util.key, v);
+                                flashToast(`${util.label} ${v ? "enabled" : "disabled"} on all devices`, v ? "ok" : "warn");
+                              }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                      <p className="mt-3 text-[11px] text-slate-400 dark:text-slate-500 flex items-start gap-1.5">
+                        <ShieldCheck className="w-3.5 h-3.5 mt-px shrink-0 text-teal-600 dark:text-teal-400" />
+                        Independently enable or hide each utility card in Support & Operational Utilities across all user roles.
+                      </p>
+                    </div>
+                  </div>
+                );
+              }
+
+              return groupCard;
+            })}
           </div>
         </CardBody>
       </Card>

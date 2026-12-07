@@ -400,6 +400,11 @@ interface DesktopReleaseItem {
 export const SupportUtilities: React.FC = () => {
   const { data, currentUser, currentBranch, viewBranchId, branchProfiles, flags, log } = useStore();
 
+  const showLiveChat = flags.utilLiveChat !== false;
+  const showWhatsapp = flags.utilWhatsapp !== false;
+  const showNativeApps = flags.utilNativeApps !== false;
+  const showGstFiling = flags.utilGstFiling !== false;
+
   // Active branch/store context for WhatsApp prefill & GST scoping
   const activeBranchId = useMemo(() => {
     if (flags.multiBranch === false) return data.branches[0]?.id || "br_main";
@@ -425,6 +430,7 @@ export const SupportUtilities: React.FC = () => {
 
   // ── 1. WhatsApp Helpdesk URL (+91 89407 12139) ─────────────────────────
   const launchWhatsAppHelpdesk = (customNote?: string) => {
+    if (!showWhatsapp) return;
     const lines = [
       "Hello CuraTech Pharmacy Support,",
       `Store: ${activeStoreName}`,
@@ -699,6 +705,7 @@ export const SupportUtilities: React.FC = () => {
   };
 
   const openDesktopPortal = async () => {
+    if (!showNativeApps) return;
     setBinaryAlert(null);
     setDesktopOpen(true);
     setDesktopLoading(true);
@@ -913,6 +920,10 @@ export const SupportUtilities: React.FC = () => {
     log("GST_EXPORT_PDF", "Exported GST Filing PDF report");
   };
 
+  if (!showLiveChat && !showWhatsapp && !showNativeApps && !showGstFiling) {
+    return null;
+  }
+
   return (
     <>
       {/* Support & Operational Utilities — accessible to ALL user roles */}
@@ -935,6 +946,7 @@ export const SupportUtilities: React.FC = () => {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {/* 1. Live Chat & Knowledge Base */}
+            {showLiveChat && (
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 p-4 flex flex-col justify-between gap-3 hover:border-sky-300 dark:hover:border-sky-700 transition-colors">
               <div className="flex items-start gap-3">
                 <div className="w-10 h-10 rounded-xl bg-sky-50 dark:bg-sky-900/40 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0 border border-sky-100 dark:border-sky-800">
@@ -975,8 +987,10 @@ export const SupportUtilities: React.FC = () => {
                 </Button>
               </div>
             </div>
+            )}
 
             {/* 2. WhatsApp Helpdesk (+91 89407 12139) */}
+            {showWhatsapp && (
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 p-4 flex flex-col justify-between gap-3 hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors">
               <div className="flex items-start gap-3">
                 <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-100 dark:border-emerald-800">
@@ -998,8 +1012,10 @@ export const SupportUtilities: React.FC = () => {
                 </Button>
               </div>
             </div>
+            )}
 
             {/* 3. Desktop & Mobile Application Download Portal */}
+            {showNativeApps && (
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 p-4 flex flex-col justify-between gap-3 hover:border-sky-300 dark:hover:border-sky-700 transition-colors">
               <div className="flex items-start gap-3">
                 <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 border border-indigo-100 dark:border-indigo-800">
@@ -1021,8 +1037,10 @@ export const SupportUtilities: React.FC = () => {
                 </Button>
               </div>
             </div>
+            )}
 
             {/* 4. GST Filing Utility */}
+            {showGstFiling && (
             <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 p-4 flex flex-col justify-between gap-3 hover:border-amber-300 dark:hover:border-amber-700 transition-colors">
               <div className="flex items-start gap-3">
                 <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 border border-amber-100 dark:border-amber-800">
@@ -1044,12 +1062,13 @@ export const SupportUtilities: React.FC = () => {
                 </Button>
               </div>
             </div>
+            )}
           </div>
         </CardBody>
       </Card>
 
       {/* ── MODAL 1: Live Chat & Integrated Knowledge Base ─────────────────── */}
-      <Modal open={chatOpen} onClose={() => setChatOpen(false)} title="CuraTech Live Support & Knowledge Base" size="lg">
+      <Modal open={chatOpen && showLiveChat} onClose={() => setChatOpen(false)} title="CuraTech Live Support & Knowledge Base" size="lg">
         <div className="grid grid-cols-1 lg:grid-cols-[1.35fr_0.95fr] gap-4 min-h-0">
           {/* Conversational Window */}
           <div className="flex flex-col border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden bg-slate-50/50 dark:bg-slate-900/40 h-[46vh] min-h-[260px] lg:h-[470px]">
@@ -1058,6 +1077,7 @@ export const SupportUtilities: React.FC = () => {
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                 <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">CuraTech Support Desk</span>
               </div>
+              {showWhatsapp && (
               <button
                 type="button"
                 onClick={() => launchWhatsAppHelpdesk("Escalated from Live Chat")}
@@ -1065,6 +1085,7 @@ export const SupportUtilities: React.FC = () => {
               >
                 <MessageCircle className="w-3.5 h-3.5" /> WhatsApp {WHATSAPP_HELPDESK_DISPLAY}
               </button>
+              )}
             </div>
 
             <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
@@ -1180,7 +1201,7 @@ export const SupportUtilities: React.FC = () => {
       </Modal>
 
       {/* ── MODAL 2: Native Desktop, Mobile & Vercel Portal ──────────────── */}
-      <Modal open={desktopOpen} onClose={() => setDesktopOpen(false)} title="CuraTech Native Apps & Vercel Portal" size="lg">
+      <Modal open={desktopOpen && showNativeApps} onClose={() => setDesktopOpen(false)} title="CuraTech Native Apps & Vercel Portal" size="lg">
         <div className="space-y-4">
           {/* Live Vercel Web Portal Access Banner */}
           <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/20 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1285,7 +1306,7 @@ export const SupportUtilities: React.FC = () => {
       </Modal>
 
       {/* ── MODAL 3: GST Filing Utility (GSTR-1 / GSTR-3B) ────────────────── */}
-      <Modal open={gstOpen} onClose={() => setGstOpen(false)} title="Statutory GST Filing Utility (GSTR-1 & GSTR-3B)" size="xl">
+      <Modal open={gstOpen && showGstFiling} onClose={() => setGstOpen(false)} title="Statutory GST Filing Utility (GSTR-1 & GSTR-3B)" size="xl">
         <div className="space-y-4">
           {/* Header Metadata & Period Controls */}
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-700">
