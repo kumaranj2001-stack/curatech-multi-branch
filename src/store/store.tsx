@@ -58,9 +58,27 @@ const starterBranch: Branch = {
   createdAt: new Date().toISOString(),
 };
 
-/* No hardcoded credentials or sample medical records are shipped in client bundles.
-   Real accounts and operational records load exclusively from Cloud Firestore. */
-const defaultUsers: User[] = [];
+/* Seeded developer accounts use PBKDF2-SHA256 hashes (no plaintext passwords in bundle). */
+const defaultUsers: User[] = [
+  {
+    id: "u_dev_guru",
+    username: "guru",
+    password: "pbkdf2$100000$e963e186bcc1c1ed3d7d85967e4e2049$a1f26e4e115d2c82cc4bbb69890873c5ea172a324e1d13b510681892581498bc",
+    name: "Guru",
+    role: "developer",
+    active: true,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  },
+  {
+    id: "u_dev_surya",
+    username: "surya",
+    password: "pbkdf2$100000$b288dc9e06f452bbb56e647aaa6a5b4d$35f63fd1253ce1681be6c27ba47c1fa7f722e95c9c67f4323fa0a8a8b09780e8",
+    name: "Surya",
+    role: "developer",
+    active: true,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  },
+];
 
 const defaultDoctors: Doctor[] = [];
 
@@ -124,6 +142,11 @@ function ensureDefaults(data: AppData): AppData {
   };
 
   if (!next.branches.find((b) => b.id === starterBranch.id)) next.branches.unshift(starterBranch);
+  for (const defUser of defaultUsers) {
+    if (!next.users.some((u) => String(u.username || "").trim().toLowerCase() === defUser.username)) {
+      next.users.push(defUser);
+    }
+  }
   return next;
 }
 
