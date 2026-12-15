@@ -23,7 +23,8 @@ import {
 import { useStore } from "../store/store";
 import type { GRN, Invoice } from "../store/types";
 import { Card, CardBody, Button, Modal, Input, Label, Badge } from "./ui";
-import { fmtCurrency, fmtDate, downloadCSV, downloadJSON, downloadPDF, flashToast } from "../utils/helpers";
+import { fmtCurrency, fmtDate, downloadCSV, downloadJSON, downloadPDF, flashToast, today as todayLocal } from "../utils/helpers";
+import { getSessionAuthHeaders, sanitizeSafeUrl } from "../utils/security";
 
 export const WHATSAPP_HELPDESK_DISPLAY = "+91 89407 12139";
 export const WHATSAPP_HELPDESK_DIGITS = "918940712139";
@@ -280,14 +281,16 @@ function computeLocalGstSummary(invoices: Invoice[], grns: GRN[], from: string, 
       for (const it of items) {
         const lineGross = (Number(it.qty) || 0) * (Number(it.price) || 0) * discRatio;
         const rate = Number(it.gst) || 0;
-        const lineTax = (lineGross * rate) / 100;
-        invTaxable += lineGross;
+        // Medicine retail MRP includes GST: extract inclusive tax portion (gross * rate / (100 + rate))
+        const lineTax = rate > 0 ? (lineGross * rate) / (100 + rate) : 0;
+        const lineTaxable = lineGross - lineTax;
+        invTaxable += lineTaxable;
         computedTax += lineTax;
         if (!slabMap.has(rate)) {
           slabMap.set(rate, { rate, taxableValue: 0, cgst: 0, sgst: 0, totalTax: 0, invoiceCount: 0, itemCount: 0 });
         }
         const entry = slabMap.get(rate)!;
-        entry.taxableValue += lineGross;
+        entry.taxableValue += lineTaxable;
         entry.cgst += lineTax / 2;
         entry.sgst += lineTax / 2;
         entry.totalTax += lineTax;
@@ -485,7 +488,7 @@ export const SupportUtilities: React.FC = () => {
     try {
       const res = await fetch("/api/support/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           message: q,
           userRole: currentUser?.role || "staff",
@@ -722,7 +725,8 @@ export const SupportUtilities: React.FC = () => {
       if (res.ok && res.headers.get("content-type")?.includes("application/json")) {
         const json = await res.json();
         if (Array.isArray(json.releases) && json.releases.length > 0) {
-          if (json.appUrl) setPortalUrl(json.appUrl);
+          const safeAppUrl = sanitizeSafeUrl(json.appUrl, { allowDataImage: false, allowDataPdf: false, allowHttps: true });
+          if (safeAppUrl) setPortalUrl(safeAppUrl);
           const resolved = await probeStaticPublicDownloads(json.releases);
           setDesktopReleases(resolved);
           if (json.blobConfigured === false && resolved.every((r) => r.actionType !== "installer" || !r.ready)) {
@@ -785,7 +789,10 @@ export const SupportUtilities: React.FC = () => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
   });
-  const [gstTo, setGstTo] = useState(() => new Date().toISOString().slice(0, 10));
+  const toLocalYmd = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+  const [gstTo, setGstTo] = useState(() => todayLocal());
   const [gstTab, setGstTab] = useState<"slabs" | "gstr1" | "itc">("slabs");
   const [gstServerSummary, setGstServerSummary] = useState<GstSummaryData | null>(null);
   const [gstSyncing, setGstSyncing] = useState(false);
@@ -795,17 +802,17 @@ export const SupportUtilities: React.FC = () => {
     const now = new Date();
     if (preset === "this_month") {
       setGstFrom(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`);
-      setGstTo(now.toISOString().slice(0, 10));
+      setGstTo(toLocalYmd(now));
     } else if (preset === "last_month") {
       const firstLast = new Date(now.getFullYear(), now.getMonth() - 1, 1);
       const endLast = new Date(now.getFullYear(), now.getMonth(), 0);
-      setGstFrom(firstLast.toISOString().slice(0, 10));
-      setGstTo(endLast.toISOString().slice(0, 10));
+      setGstFrom(toLocalYmd(firstLast));
+      setGstTo(toLocalYmd(endLast));
     } else if (preset === "quarter") {
       const qMonth = Math.floor(now.getMonth() / 3) * 3;
       const startQ = new Date(now.getFullYear(), qMonth, 1);
-      setGstFrom(startQ.toISOString().slice(0, 10));
-      setGstTo(now.toISOString().slice(0, 10));
+      setGstFrom(toLocalYmd(startQ));
+      setGstTo(toLocalYmd(now));
     } else if (preset === "all") {
       setGstFrom("");
       setGstTo("");
@@ -821,7 +828,7 @@ export const SupportUtilities: React.FC = () => {
   const currentMonthSnapshot = useMemo(() => {
     const now = new Date();
     const start = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
-    const end = now.toISOString().slice(0, 10);
+    const end = toLocalYmd(now);
     return computeLocalGstSummary(data.invoices, data.grns, start, end, activeBranchId).gstr3b;
   }, [data.invoices, data.grns, activeBranchId]);
 
@@ -831,7 +838,7 @@ export const SupportUtilities: React.FC = () => {
     setGstSyncing(true);
     fetch("/api/gst/summary", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         invoices: data.invoices,
         grns: data.grns,

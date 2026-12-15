@@ -99,13 +99,13 @@ const Users: React.FC = () => {
 
   const openEdit = (u: User) => {
     if (!isDev) {
-      flashToast("Access Denied: Only Developer can edit user details", "err");
+      flashToast("Access Denied: Only Developer can edit user details", "warn");
       return;
     }
     setEdit(u);
     setForm({
       username: u.username,
-      password: u.password,
+      password: "",
       name: u.name,
       role: u.role,
       branchId: u.branchId || "",
@@ -116,11 +116,15 @@ const Users: React.FC = () => {
 
   const save = async () => {
     const trimmedUsername = sanitizeUsername(form.username);
-    const trimmedPassword = sanitizePassword(form.password).trim();
+    const rawPassword = sanitizePassword(form.password);
     const trimmedName = sanitizeText(form.name, 80);
-    if (!trimmedUsername || !trimmedPassword || !trimmedName) return alert("All fields required");
+    if (!trimmedUsername || !trimmedName || (!edit && !rawPassword.trim())) {
+      return alert("All required fields must be filled");
+    }
     if (trimmedUsername.length < 2) return alert("Username must be at least 2 characters");
-    if (trimmedPassword.length < 4) return alert("Password must be at least 4 characters");
+    if ((!edit || rawPassword.length > 0) && rawPassword.length < 8) {
+      return alert("Password must be at least 8 characters");
+    }
 
     // Overseer roles (Developer / Super Admin) span all branches — no branch needed
     const overseerTarget = form.role === "developer" || form.role === "superadmin";
@@ -128,13 +132,13 @@ const Users: React.FC = () => {
 
     // Admins always create users in their own branch
     const targetBranchId = overseerTarget ? undefined : isDeveloper ? form.branchId : myBranchId;
-    const cleanForm = { ...form, username: trimmedUsername, password: trimmedPassword, name: trimmedName, branchId: targetBranchId };
+    const cleanForm = { ...form, username: trimmedUsername, password: rawPassword, name: trimmedName, branchId: targetBranchId };
 
     try {
       setSubmitting(true);
       if (edit) {
         if (!isDev) {
-          flashToast("Access Denied: Only Developer can edit user profiles", "err");
+          flashToast("Access Denied: Only Developer can edit user profiles", "warn");
           return;
         }
         if (cleanForm.role !== edit.role) {
@@ -148,16 +152,14 @@ const Users: React.FC = () => {
           if (exists) return alert(`Username "${cleanForm.username}" is already taken`);
         }
 
-        let updatePayload: Partial<User>;
-        if (isOverseer(edit.role) && !isDev) {
-          // Non-developer overseers can't change another overseer's role/branch
-          updatePayload = { name: cleanForm.name, password: cleanForm.password, active: cleanForm.active };
-        } else if (currentUser?.role === "admin") {
-          // Admin edits keep the staff member in their existing branch
-          updatePayload = { username: cleanForm.username, password: cleanForm.password, name: cleanForm.name, active: cleanForm.active };
-        } else {
-          updatePayload = cleanForm;
-        }
+        const updatePayload: Partial<User> = {
+          username: cleanForm.username,
+          name: cleanForm.name,
+          role: cleanForm.role,
+          branchId: cleanForm.branchId,
+          active: cleanForm.active,
+          ...(rawPassword ? { password: rawPassword } : {}),
+        };
 
         await updateUser(edit.id, updatePayload);
         log("USER_UPDATE", `${trimmedUsername} (${branchName(targetBranchId)})`);
@@ -211,7 +213,7 @@ const Users: React.FC = () => {
 
   const remove = async (u: User) => {
     if (!isDev) {
-      flashToast("Access Denied: Only Developer can delete user profiles", "err");
+      flashToast("Access Denied: Only Developer can delete user profiles", "warn");
       return;
     }
     if (u.id === currentUser?.id) {
@@ -234,12 +236,12 @@ const Users: React.FC = () => {
 
   const resetPwd = async () => {
     if (!isDev) {
-      flashToast("Access Denied: Only Developer can modify credentials", "err");
+      flashToast("Access Denied: Only Developer can modify credentials", "warn");
       return;
     }
-    const pwd = newPwd.trim();
-    if (!resetUser || !pwd) return alert("Password cannot be empty");
-    if (pwd.length < 4) return alert("Password must be at least 4 characters");
+    const pwd = sanitizePassword(newPwd);
+    if (!resetUser || !pwd.trim()) return alert("Password cannot be empty");
+    if (pwd.length < 8) return alert("Password must be at least 8 characters");
     if (isOverseer(resetUser.role) && currentUser?.id === resetUser.id) {
       alert("You cannot reset your own password through this interface.");
       return;
@@ -393,13 +395,13 @@ const Users: React.FC = () => {
                       <div className="flex gap-1 justify-end items-center">
                         {isDev && (
                           <>
-                            <Button size="sm" variant="ghost" title="Edit user" onClick={() => openEdit(u)}>✏</Button>
-                            <Button size="sm" variant="ghost" title="Reset password" onClick={() => { setResetUser(u); setNewPwd(""); }}>🔑</Button>
+                            <Button size="sm" variant="ghost" title="Edit user" aria-label={`Edit user ${u.username}`} onClick={() => openEdit(u)}>✏</Button>
+                            <Button size="sm" variant="ghost" title="Reset password" aria-label={`Reset password for ${u.username}`} onClick={() => { setResetUser(u); setNewPwd(""); }}>🔑</Button>
                           </>
                         )}
-                        <Button size="sm" variant="ghost" title={u.active ? "Deactivate" : "Activate"} onClick={() => toggleActive(u)}>{u.active ? "🚫" : "✅"}</Button>
+                        <Button size="sm" variant="ghost" title={u.active ? "Deactivate" : "Activate"} aria-label={u.active ? `Deactivate ${u.username}` : `Activate ${u.username}`} onClick={() => toggleActive(u)}>{u.active ? "🚫" : "✅"}</Button>
                         {isDev && (
-                          <Button size="sm" variant="ghost" title="Delete user" onClick={() => remove(u)}>🗑</Button>
+                          <Button size="sm" variant="ghost" title="Delete user" aria-label={`Delete user ${u.username}`} onClick={() => remove(u)}>🗑</Button>
                         )}
                       </div>
                     </td>
@@ -424,9 +426,15 @@ const Users: React.FC = () => {
             <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Full name" />
           </div>
           <div>
-            <Label>Password *</Label>
-            <PasswordInput value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder="Set login password" />
-            <p className="text-[11px] text-slate-400 mt-1">Make sure to note it down.</p>
+            <Label htmlFor="user-modal-password">{edit ? "New Password (optional)" : "Password *"}</Label>
+            <PasswordInput
+              id="user-modal-password"
+              autoComplete="new-password"
+              value={form.password}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              placeholder={edit ? "Leave blank to keep existing password (min 8 chars)" : "Set login password (min 8 chars)"}
+            />
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Minimum 8 characters.</p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -488,8 +496,8 @@ const Users: React.FC = () => {
       <Modal open={!!resetUser} onClose={() => setResetUser(null)} title={`Reset password — ${resetUser?.username}`} size="sm">
         <div className="space-y-3">
           <div>
-            <Label>New Password *</Label>
-            <PasswordInput value={newPwd} onChange={(e) => setNewPwd(e.target.value)} placeholder="Enter new password" />
+            <Label htmlFor="reset-modal-password">New Password *</Label>
+            <PasswordInput id="reset-modal-password" autoComplete="new-password" value={newPwd} onChange={(e) => setNewPwd(e.target.value)} placeholder="Enter new password (min 8 chars)" />
           </div>
           <div className="flex flex-col sm:flex-row justify-end gap-2 pt-2">
             <Button variant="secondary" onClick={() => setResetUser(null)} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>

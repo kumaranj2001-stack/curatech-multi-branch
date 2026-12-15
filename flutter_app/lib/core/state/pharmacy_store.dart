@@ -229,11 +229,13 @@ class PharmacyStore extends ChangeNotifier {
   void _reconcileActiveSession() {
     final user = _currentUser;
     if (user == null) return;
+    if (_fullData.users.isEmpty) return;
     final latest = _fullData.users.where((u) => u.id == user.id || u.username == user.username).firstOrNull;
-    if (latest == null) return;
-    if (!latest.active) {
+    if (latest == null || !latest.active) {
       _currentUser = null;
       _currentBranch = null;
+      _viewBranchId = null;
+      _api.setSessionToken(null);
       return;
     }
     _currentUser = latest;
@@ -244,6 +246,7 @@ class PharmacyStore extends ChangeNotifier {
       if (br == null) {
         _currentUser = null;
         _currentBranch = null;
+        _api.setSessionToken(null);
       } else {
         _currentBranch = br;
       }
@@ -276,20 +279,67 @@ class PharmacyStore extends ChangeNotifier {
     );
   }
 
-  AuthResult login(String username, String password) {
-    final cleanUser = username.trim();
+  Future<AuthResult> login(String username, String password) async {
+    final cleanUser = username.trim().toLowerCase();
+    if (cleanUser.isEmpty || password.isEmpty) {
+      return const AuthResult(ok: false, message: 'Username and password are required.');
+    }
+
+    // 1. Prefer verified server authentication (supports scrypt$/pbkdf2$ hashes & session tokens)
+    try {
+      final resp = await _api.login(cleanUser, password);
+      final statusCode = resp['statusCode'] as int? ?? 500;
+      if (resp['success'] == true && resp['user'] is Map<String, dynamic>) {
+        final user = AppUser.fromJson(Map<String, dynamic>.from(resp['user'] as Map));
+        if (!user.active) {
+          return const AuthResult(ok: false, message: 'Invalid credentials or account unavailable.');
+        }
+        if (!isOverseerRole(user.role)) {
+          final branch = user.branchId == null
+              ? null
+              : _fullData.branches.where((b) => b.id == user.branchId).firstOrNull;
+          if (branch == null && _fullData.branches.isNotEmpty) {
+            return const AuthResult(
+              ok: false,
+              message: 'No branch is assigned to this account. Contact the Super Admin.',
+            );
+          }
+          _currentBranch = branch;
+        } else {
+          _currentBranch = null;
+          _viewBranchId = null;
+        }
+        _currentUser = user;
+        notifyListeners();
+        unawaited(syncFromCloud(silent: true));
+        unawaited(recordAudit('LOGIN', '${user.role} signed in'));
+        return const AuthResult(ok: true);
+      }
+      if (statusCode == 401 || statusCode == 403 || statusCode == 429) {
+        return AuthResult(
+          ok: false,
+          message: (resp['error'] as String?) ?? 'Invalid credentials or account unavailable.',
+        );
+      }
+    } catch (_) {
+      // Fall through to cached check only if backend is unreachable
+    }
+
     if (!_cloudReady && _fullData.users.isEmpty) {
       return const AuthResult(ok: false, message: 'Connecting to cloud data. Please wait...');
     }
-    final user = _fullData.users.where((u) => u.username == cleanUser).firstOrNull;
-    if (user == null) {
-      return const AuthResult(ok: false, message: 'User not found');
+    final user = _fullData.users.where((u) => u.username.toLowerCase() == cleanUser).firstOrNull;
+    if (user == null || !user.active) {
+      return const AuthResult(ok: false, message: 'Invalid credentials or account unavailable.');
     }
-    if (!user.active) {
-      return const AuthResult(ok: false, message: 'Account is deactivated. Contact administrator.');
+    if (user.password.startsWith('scrypt\$') || user.password.startsWith('pbkdf2\$')) {
+      return const AuthResult(
+        ok: false,
+        message: 'Server connection required to verify encrypted account credentials.',
+      );
     }
     if (user.password != password) {
-      return const AuthResult(ok: false, message: 'Incorrect password');
+      return const AuthResult(ok: false, message: 'Invalid credentials or account unavailable.');
     }
 
     if (!isOverseerRole(user.role)) {
@@ -319,6 +369,8 @@ class PharmacyStore extends ChangeNotifier {
     if (user != null) {
       unawaited(recordAudit('LOGOUT', '${user.role} signed out'));
     }
+    unawaited(_api.logout());
+    _firestore.setBearerToken(null);
     _currentUser = null;
     _currentBranch = null;
     _viewBranchId = null;
@@ -351,6 +403,9 @@ class PharmacyStore extends ChangeNotifier {
   }
 
   Future<void> setFlag(String key, bool value) async {
+    if (_currentUser?.role != 'developer') {
+      throw StateError('Only developer accounts can modify feature flags.');
+    }
     _flags = _flags.withFlag(key, value);
     notifyListeners();
     await _firestore.setDocument(
@@ -362,6 +417,9 @@ class PharmacyStore extends ChangeNotifier {
   }
 
   Future<void> setFlagsBatch(Map<String, bool> patch) async {
+    if (_currentUser?.role != 'developer') {
+      throw StateError('Only developer accounts can modify feature flags.');
+    }
     _flags = _flags.mergePatch(patch);
     notifyListeners();
     await _firestore.setDocument(
@@ -373,6 +431,14 @@ class PharmacyStore extends ChangeNotifier {
   }
 
   Future<void> saveStoreProfile(String branchId, StoreProfile profile) async {
+    if (!isAdminLikeRole(_currentUser?.role)) {
+      throw StateError('Admin or overseer privileges required.');
+    }
+    if (!isOverseerRole(_currentUser?.role) &&
+        _currentUser?.branchId != null &&
+        _currentUser!.branchId != branchId) {
+      throw StateError('Cross-branch profile modification denied.');
+    }
     _branchProfiles = {..._branchProfiles, branchId: profile};
     notifyListeners();
     await _firestore.setDocument(
@@ -385,6 +451,14 @@ class PharmacyStore extends ChangeNotifier {
   }
 
   Future<void> saveBranchPayment(String branchId, PaymentSettings settings) async {
+    if (!isAdminLikeRole(_currentUser?.role)) {
+      throw StateError('Admin or overseer privileges required.');
+    }
+    if (!isOverseerRole(_currentUser?.role) &&
+        _currentUser?.branchId != null &&
+        _currentUser!.branchId != branchId) {
+      throw StateError('Cross-branch payment modification denied.');
+    }
     _branchPayments = {..._branchPayments, branchId: settings};
     notifyListeners();
     await _firestore.setDocument(
@@ -396,6 +470,9 @@ class PharmacyStore extends ChangeNotifier {
   }
 
   Future<void> saveCustomStaffPlanLimits(StaffPlanLimits limits) async {
+    if (_currentUser?.role != 'developer') {
+      throw StateError('Only developer accounts can modify staff plan limits.');
+    }
     _customStaffPlanLimits = limits;
     notifyListeners();
     await _firestore.setDocument(
@@ -406,21 +483,89 @@ class PharmacyStore extends ChangeNotifier {
     );
   }
 
+  Future<void> createUserAccount(AppUser newUser) async {
+    final actorRole = _currentUser?.role;
+    if (!isAdminLikeRole(actorRole)) {
+      throw StateError('Only administrators can create user accounts.');
+    }
+    if (newUser.password.length < 8) {
+      throw ArgumentError('Password must be at least 8 characters.');
+    }
+    if (actorRole != 'developer' &&
+        (newUser.role == 'developer' || newUser.role == 'superadmin')) {
+      throw StateError('Only developer accounts can assign overseer roles.');
+    }
+    if (actorRole == 'admin' && newUser.role != 'staff') {
+      throw StateError('Admin accounts can only create staff users.');
+    }
+    final scopedBranch = isOverseerRole(actorRole)
+        ? newUser.branchId
+        : (_currentUser?.branchId ?? activeBranchId);
+
+    try {
+      await _api.createUser({
+        ...newUser.toJson(),
+        'branchId': isOverseerRole(newUser.role) ? null : scopedBranch,
+      });
+      await syncFromCloud(silent: true);
+    } catch (_) {
+      throw StateError('Online server connection required to securely hash and create accounts.');
+    }
+  }
+
   Future<void> upsertEntity(
     String collectionKey,
     String id,
     Map<String, dynamic> payload,
   ) async {
-    await _firestore.setDocument(FirestoreCollections.byKey(collectionKey), id, payload);
+    final user = _currentUser;
+    if (user == null) {
+      throw StateError('Authentication required.');
+    }
+    if (collectionKey == 'meta') {
+      throw StateError('Direct metadata writes are restricted.');
+    }
+    if (collectionKey == 'users' && !isAdminLikeRole(user.role)) {
+      throw StateError('Admin privileges required to manage users.');
+    }
+    if (collectionKey == 'branches' && !isOverseerRole(user.role)) {
+      throw StateError('Overseer privileges required to manage branches.');
+    }
+    final sanitizedPayload = Map<String, dynamic>.from(payload);
+    if (!isOverseerRole(user.role)) {
+      final assigned = user.branchId ?? _currentBranch?.id;
+      final requestedBranch = sanitizedPayload['branchId'] as String?;
+      if (assigned != null && requestedBranch != null && requestedBranch.isNotEmpty && requestedBranch != assigned) {
+        throw StateError('Cross-branch write denied.');
+      }
+      if (assigned != null && collectionKey != 'branches') {
+        sanitizedPayload['branchId'] = assigned;
+      }
+    }
+    await _firestore.setDocument(FirestoreCollections.byKey(collectionKey), id, sanitizedPayload);
     await syncFromCloud(silent: true);
   }
 
   Future<void> deleteEntity(String collectionKey, String id) async {
+    final user = _currentUser;
+    if (user == null) {
+      throw StateError('Authentication required.');
+    }
+    if (collectionKey == 'audit' || collectionKey == 'meta') {
+      throw StateError('Audit logs and metadata cannot be deleted.');
+    }
+    if ((collectionKey == 'users' || collectionKey == 'branches' || collectionKey == 'grns') &&
+        !isAdminLikeRole(user.role)) {
+      throw StateError('Insufficient privileges for deletion.');
+    }
     await _firestore.deleteDocument(FirestoreCollections.byKey(collectionKey), id);
     await syncFromCloud(silent: true);
   }
 
   Future<void> updateCounters(AppCounters counters) async {
+    if (_currentUser == null) {
+      throw StateError('Authentication required.');
+    }
     _fullData = _fullData.copyWith(counters: counters);
     notifyListeners();
     await _firestore.setDocument(
@@ -477,7 +622,7 @@ class PharmacyStore extends ChangeNotifier {
       merge: true,
     );
     try {
-      await _api.notifySystemPurge(_currentUser?.role ?? 'developer');
+      await _api.notifySystemPurge();
     } catch (_) {
       // Backend notification is best-effort
     }

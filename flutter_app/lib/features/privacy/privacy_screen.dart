@@ -22,14 +22,14 @@ class PrivacyScreen extends StatelessWidget {
           'Invoices, discounts, and purchase totals are recorded with branch-scoped accountability and audit logging.',
     ),
     (
-      title: 'Role-Based Access & Audit Trail',
+      title: 'Role-Based Access & Credential Protection',
       body:
-          'Staff, Admin, Super Admin, and Developer accounts enforce least-privilege access. Sign-ins, edits, approvals, and returns are logged.',
+          'Staff, Admin, Super Admin, and Developer accounts enforce branch-scoped RBAC. Account credentials are verified securely and activity events are recorded in the audit ledger.',
     ),
     (
       title: 'Storage, Backups & Control',
       body:
-          'Data synchronizes with your pharmacy Firestore project and can be exported from Settings at any time.',
+          'Operational records synchronize over HTTPS with your pharmacy Firestore deployment and can be exported from Settings at any time.',
     ),
   ];
 
@@ -39,7 +39,7 @@ class PrivacyScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         leading: onBack != null
-            ? IconButton(onPressed: onBack, icon: const Icon(Icons.arrow_back))
+            ? IconButton(onPressed: onBack, tooltip: 'Back', icon: const Icon(Icons.arrow_back))
             : null,
         title: const Text('Privacy Policy'),
       ),

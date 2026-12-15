@@ -1,11 +1,12 @@
 import React, { useMemo, useState, useEffect, useRef } from "react";
 import { useStore, uid } from "../store/store";
 import {
-  PackagePlus, Trash2, Save, RotateCcw, Search, Plus, Minus, ReceiptText, Layers, Percent, IndianRupee,
+  PackagePlus, Trash2, Save, RotateCcw, Search, Plus, Minus, Layers,
   Upload, FileSpreadsheet, FileText, Loader2, Pencil, CheckCircle2, Eye, X, AlertCircle,
 } from "lucide-react";
 import { Card, CardBody, Button, Input, Label, Select, Modal, Badge } from "../components/ui";
-import { flashToast, fmtCurrency } from "../utils/helpers";
+import { flashToast, fmtCurrency, today as todayLocal } from "../utils/helpers";
+import { getSessionAuthHeaders, isLocalDevHost } from "../utils/security";
 import { parseSupplierInvoice, type ExtractedGrnInvoice, type ExtractedGrnItem } from "../services/aiDocumentParser";
 import { validateBatchNumber } from "../utils/batchValidation";
 import type { GRN, PurchaseItem, GrnAdjustment, Medicine } from "../store/types";
@@ -91,7 +92,7 @@ const TAX_OPTIONS = [0, 5, 12, 18, 28];
 const Purchases: React.FC = () => {
   const { data, setData, currentUser, currentBranch, log, flags } = useStore();
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayLocal();
 
   /* header */
   const [supplierId, setSupplierId] = useState("");
@@ -123,7 +124,9 @@ const Purchases: React.FC = () => {
   };
 
   const refreshRemoteMedicines = async () => {
-    const res = await fetch("/api/inventory/medicines");
+    const res = await fetch("/api/inventory/medicines", {
+      headers: getSessionAuthHeaders(),
+    });
     const json = await res.json();
     if (res.ok && json?.success && Array.isArray(json.medicines)) {
       mergeRemoteMedicines(json.medicines);
@@ -134,7 +137,9 @@ const Purchases: React.FC = () => {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/inventory/medicines")
+    fetch("/api/inventory/medicines", {
+      headers: getSessionAuthHeaders(),
+    })
       .then((r) => r.json())
       .then((res) => {
         if (!cancelled && res.success && Array.isArray(res.medicines)) {
@@ -512,7 +517,7 @@ const Purchases: React.FC = () => {
     void (async () => {
       const candidateEndpoints = [
         "/api/inventory/medicine",
-        "http://localhost:3001/api/inventory/medicine",
+        ...(isLocalDevHost() ? ["http://localhost:3001/api/inventory/medicine"] : []),
       ];
       for (const ep of candidateEndpoints) {
         try {
@@ -520,11 +525,10 @@ const Purchases: React.FC = () => {
           const t = setTimeout(() => controller.abort(), 2500);
           const res = await fetch(ep, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
             signal: controller.signal,
             body: JSON.stringify({
               medicine: cleanMedicineData,
-              medicines: data.medicines,
               requirePurchaseDetails: false,
             }),
           });
@@ -780,11 +784,9 @@ const Purchases: React.FC = () => {
       };
     });
 
-    const newCounter = data.counters.grn + 1;
     const tdNum = Number(tradeDiscount) || 0;
-    const grn: GRN = {
+    const baseGrn: Omit<GRN, "number"> = {
       id: uid("grn"),
-      number: "GRN-" + newCounter,
       supplierId,
       supplierName: sup?.name || (extractedInvoice?.supplier || ""),
       invoiceNumber: invoiceNumber.trim(),
@@ -804,13 +806,19 @@ const Purchases: React.FC = () => {
       extractedAt: isAiExtracted ? new Date().toISOString() : undefined,
       createdAt: new Date().toISOString(),
     };
+    const previewCounter = data.counters.grn + 1;
+    const previewGrnNumber = "GRN-" + previewCounter;
 
-    setData((d) => ({ ...d, grns: [grn, ...d.grns], counters: { ...d.counters, grn: newCounter } }));
+    setData((d) => {
+      const nextCounter = Math.max(d.counters.grn + 1, previewCounter);
+      const grn: GRN = { ...baseGrn, number: "GRN-" + nextCounter };
+      return { ...d, grns: [grn, ...d.grns], counters: { ...d.counters, grn: nextCounter } };
+    });
     log(
       "GRN_CREATE",
-      `${grn.number} from ${sup?.name || grn.supplierName} — ${items.length} lines, total ${cur(agg.purchaseTotal)}${attachedFileName ? ` (Imported: ${attachedFileName})` : ""}`
+      `${previewGrnNumber} from ${sup?.name || baseGrn.supplierName} — ${items.length} lines, total ${cur(agg.purchaseTotal)}${attachedFileName ? ` (Imported: ${attachedFileName})` : ""}`
     );
-    notify(`✓ ${grn.number} saved & sent for approval`);
+    notify(`✓ ${previewGrnNumber} saved & sent for approval`);
 
     setLines([]);
     setLine(blankLine());
@@ -991,7 +999,6 @@ const Purchases: React.FC = () => {
               <Label>Supplier *</Label>
               <Select
                 id="grn-supplier"
-                tabIndex={1}
                 value={supplierId}
                 onChange={(e) => setSupplierId(e.target.value)}
                 onKeyDown={(e) => {
@@ -1018,7 +1025,6 @@ const Purchases: React.FC = () => {
               <Label>Invoice Number *</Label>
               <Input
                 id="grn-invoice-no"
-                tabIndex={2}
                 value={invoiceNumber}
                 onChange={(e) => setInvoiceNumber(e.target.value)}
                 onKeyDown={(e) => {
@@ -1043,7 +1049,6 @@ const Purchases: React.FC = () => {
               <Label>Receipt Date</Label>
               <Input
                 id="grn-receipt-date"
-                tabIndex={3}
                 type="date"
                 max={today}
                 value={date}
@@ -1127,7 +1132,6 @@ const Purchases: React.FC = () => {
             <div className="relative">
               <input
                 id="grn-product-name"
-                tabIndex={4}
                 className={inputCls + " pr-9"}
                 value={line.name || productQuery}
                 placeholder="Search inventory by medicine name, batch, or supplier..."
@@ -1266,7 +1270,6 @@ const Purchases: React.FC = () => {
               <Label>Receiving Quantity (Strips) *</Label>
               <input
                 id="grn-rec-qty"
-                tabIndex={5}
                 type="number"
                 min={0.01}
                 step={0.01}
@@ -1298,7 +1301,6 @@ const Purchases: React.FC = () => {
               <Label>UOM Qty per Strip (Enter tabs/strip) *</Label>
               <input
                 id="grn-uom"
-                tabIndex={6}
                 type="number"
                 min={1}
                 step={1}
@@ -1330,7 +1332,6 @@ const Purchases: React.FC = () => {
               <Label>Free to Society (Strips)</Label>
               <input
                 id="grn-free-qty"
-                tabIndex={7}
                 type="number"
                 min={0}
                 step={1}
@@ -1361,7 +1362,6 @@ const Purchases: React.FC = () => {
               <Label>Purchase Price per unit *</Label>
               <input
                 id="grn-buy-price"
-                tabIndex={8}
                 type="number"
                 min={0}
                 step={0.001}
@@ -1393,7 +1393,6 @@ const Purchases: React.FC = () => {
               <Label>Discount %</Label>
               <input
                 id="grn-disc-pct"
-                tabIndex={9}
                 type="number"
                 min={0}
                 max={100}
@@ -1425,7 +1424,6 @@ const Purchases: React.FC = () => {
               <Label>Tax (%) *</Label>
               <select
                 id="grn-tax-pct"
-                tabIndex={10}
                 className={inputCls}
                 value={line.taxPct}
                 onChange={(e) => setLine({ ...line, taxPct: Number(e.target.value) })}
@@ -1451,7 +1449,6 @@ const Purchases: React.FC = () => {
               <Label>MRP Price per unit *</Label>
               <input
                 id="grn-mrp-unit"
-                tabIndex={11}
                 type="number"
                 min={0}
                 step={0.01}
@@ -1502,7 +1499,6 @@ const Purchases: React.FC = () => {
               <Label>Batch Number *</Label>
               <Input
                 id="grn-batch"
-                tabIndex={12}
                 value={line.batch}
                 onChange={(e) => setLine({ ...line, batch: e.target.value })}
                 onKeyDown={(e) => {
@@ -1544,7 +1540,6 @@ const Purchases: React.FC = () => {
               <Label>Manufacture Date</Label>
               <Input
                 id="grn-mfg-date"
-                tabIndex={13}
                 type="date"
                 max={today}
                 value={line.mfgDate}
@@ -1577,7 +1572,6 @@ const Purchases: React.FC = () => {
               <Label>Expiry Date *</Label>
               <Input
                 id="grn-expiry"
-                tabIndex={14}
                 type="date"
                 value={line.expiry}
                 onChange={(e) => setLine({ ...line, expiry: e.target.value })}
@@ -1615,7 +1609,6 @@ const Purchases: React.FC = () => {
             )}
             <Button
               id="grn-add-btn"
-              tabIndex={15}
               onClick={addTogether}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && e.shiftKey) {

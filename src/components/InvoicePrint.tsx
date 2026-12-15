@@ -3,6 +3,7 @@ import type { Invoice } from "../store/types";
 import { useStore } from "../store/store";
 import { Button } from "./ui";
 import { fmtCurrency, fmtDateTime, htmlToPdfBlob, flashToast } from "../utils/helpers";
+import { sanitizeFilename } from "../utils/security";
 import { Printer, FileDown, MessageCircle, X } from "lucide-react";
 import logoUrl from "../assets/logo.png";
 
@@ -34,7 +35,7 @@ const InvoicePrint: React.FC<{ invoice: Invoice; onClose: () => void }> = ({ inv
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${invoice.number}.pdf`;
+      a.download = `${sanitizeFilename(invoice.number, "invoice")}.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -73,7 +74,7 @@ const InvoicePrint: React.FC<{ invoice: Invoice; onClose: () => void }> = ({ inv
       `The invoice PDF is attached with this message. Thank you!`;
     try {
       const blob = await buildPdf();
-      const file = new File([blob], `${invoice.number}.pdf`, { type: "application/pdf" });
+      const file = new File([blob], `${sanitizeFilename(invoice.number, "invoice")}.pdf`, { type: "application/pdf" });
       const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
       // Native share sheet with the PDF attached (mobile) — resolves once the customer chat is sent
       if (nav.canShare && nav.canShare({ files: [file] })) {
@@ -87,7 +88,7 @@ const InvoicePrint: React.FC<{ invoice: Invoice; onClose: () => void }> = ({ inv
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${invoice.number}.pdf`;
+      a.download = `${sanitizeFilename(invoice.number, "invoice")}.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -131,32 +132,34 @@ const InvoicePrint: React.FC<{ invoice: Invoice; onClose: () => void }> = ({ inv
   const spin = <span className="w-3.5 h-3.5 border-2 border-current/40 border-t-current rounded-full animate-spin" />;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+    <div role="dialog" aria-modal="true" aria-label={`Invoice ${invoice.number}`} className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden">
         <div className="no-print bg-white border-b border-slate-200 px-3.5 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-between gap-2 shrink-0 z-10">
           <div className="font-semibold text-slate-800 text-sm sm:text-base">Invoice {invoice.number}</div>
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            <Button variant="secondary" size="sm" onClick={handlePrint}>
+            <Button variant="secondary" size="sm" onClick={handlePrint} aria-label="Print invoice">
               <Printer className="w-4 h-4" /> <span className="hidden sm:inline">Print</span>
             </Button>
             {flags.btnSavePdf && (
-              <Button size="sm" onClick={handleSavePdf} disabled={busy === "pdf"}>
+              <Button size="sm" onClick={handleSavePdf} disabled={busy === "pdf"} aria-label="Save invoice as PDF">
                 {busy === "pdf" ? spin : <FileDown className="w-4 h-4" />} <span className="hidden sm:inline">Save as PDF</span>
               </Button>
             )}
             {flags.btnWhatsApp && (
               <button
+                type="button"
                 onClick={handleWhatsApp}
                 disabled={busy === "wa"}
+                aria-label="Share invoice on WhatsApp"
                 title={invoice.patientPhone ? `Send to ${prettyPhone(invoice.patientPhone)}` : "No phone on invoice — you'll pick the contact in WhatsApp"}
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-white bg-[#25D366] hover:bg-[#1ebe5b] active:scale-95 disabled:opacity-60 transition-all"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 active:scale-95 disabled:opacity-60 transition-all"
               >
                 {busy === "wa" ? spin : <MessageCircle className="w-4 h-4" />}
                 <span className="hidden sm:inline">Share on WhatsApp</span>
                 {invoice.patientPhone && <span className="hidden lg:inline text-[11px] opacity-90">· {prettyPhone(invoice.patientPhone)}</span>}
               </button>
             )}
-            <Button variant="ghost" size="sm" onClick={onClose}>
+            <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close invoice preview">
               <X className="w-4 h-4" /> <span className="hidden sm:inline">Close</span>
             </Button>
           </div>
@@ -303,8 +306,9 @@ const InvoicePrint: React.FC<{ invoice: Invoice; onClose: () => void }> = ({ inv
                 : "The invoice PDF was downloaded — attach it in the open chat if needed."}
             </p>
             <button
+              type="button"
               onClick={() => setSentTo(null)}
-              className="mt-5 w-full py-2.5 rounded-xl bg-[#25D366] hover:bg-[#1ebe5b] active:scale-[.98] text-white font-bold transition-all"
+              className="mt-5 w-full py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-[.98] text-white font-bold transition-all"
             >
               Done
             </button>

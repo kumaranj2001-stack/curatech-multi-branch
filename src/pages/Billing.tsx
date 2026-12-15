@@ -2,7 +2,8 @@ import React, { useMemo, useRef, useState } from "react";
 import { useStore, uid } from "../store/store";
 import { Search, Phone, X, UserRound, Banknote, CreditCard, QrCode, UserPlus, FileText, AlertTriangle, CheckCircle2, Upload, FileCheck, Stethoscope, Building2, MapPin, Plus } from "lucide-react";
 import { Card, CardBody, Button, Input, Textarea, Label, Select, Badge, Th, Td, Modal } from "../components/ui";
-import { fmtCurrency, fmtDate, isExpired, flashToast } from "../utils/helpers";
+import { fmtCurrency, fmtDate, isExpired, flashToast, compressImageFile, today as todayLocal } from "../utils/helpers";
+import { getSessionAuthHeaders, sanitizeFilename, sanitizeSafeUrl, sanitizeText } from "../utils/security";
 import { calculateBillingTotals } from "../utils/billingCalculator";
 import type { Doctor, Invoice, InvoiceItem, Medicine, Patient } from "../store/types";
 import { minStockOf } from "../store/types";
@@ -39,31 +40,55 @@ const Billing: React.FC = () => {
   const [showNewDoctor, setShowNewDoctor] = useState(false);
   const [ndForm, setNdForm] = useState({ name: "", hospital: "", hospitalAddress: "", phone: "" });
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayLocal();
+  const canAddDoctor =
+    currentUser?.role === "developer" ||
+    (Boolean(flags.doctorAddAdminAllowed) && (currentUser?.role === "superadmin" || currentUser?.role === "admin"));
 
-  /* Narcotic & Prescription document state (unlimited upload size) */
+  /* Narcotic & Prescription document state */
   const [rxUrl, setRxUrl] = useState("");
   const [rxName, setRxName] = useState("");
   const [showRxModal, setShowRxModal] = useState(false);
   const [rxError, setRxError] = useState("");
 
-  const handleRxFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleRxFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (!f) return;
     setRxError("");
     try {
-      if (f.type.startsWith("image/") || f.type === "application/pdf") {
-        const r = new FileReader();
-        r.onload = () => {
-          setRxUrl(r.result as string);
-          setRxName(f.name);
-        };
-        r.onerror = () => {
-          setRxError("Failed to read the selected file.");
-        };
-        r.readAsDataURL(f);
+      if (f.type === "image/svg+xml") {
+        setRxError("SVG images are not supported. Please upload a PNG, JPG, WebP, or PDF.");
+        return;
+      }
+      if (f.type.startsWith("image/")) {
+        const compressed = await compressImageFile(f);
+        const safeUrl = sanitizeSafeUrl(compressed, { allowHttps: false });
+        if (!safeUrl || safeUrl.length > 900 * 1024) {
+          setRxError("Image is too large or invalid after compression. Please use a smaller photo.");
+          return;
+        }
+        setRxUrl(safeUrl);
+        setRxName(sanitizeText(f.name, 80) || "prescription.png");
+      } else if (f.type === "application/pdf") {
+        if (f.size > 500 * 1024) {
+          setRxError("PDF is too large for cloud sync (max 500KB). Please upload a smaller PDF or photo.");
+          return;
+        }
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result || ""));
+          r.onerror = () => reject(new Error("Failed to read the selected file."));
+          r.readAsDataURL(f);
+        });
+        const safePdf = sanitizeSafeUrl(dataUrl, { allowHttps: false, allowDataImage: false, allowDataPdf: true });
+        if (!safePdf) {
+          setRxError("Invalid PDF data.");
+          return;
+        }
+        setRxUrl(safePdf);
+        setRxName(sanitizeText(f.name, 80) || "prescription.pdf");
       } else {
-        setRxError("Only image or PDF files are supported.");
+        setRxError("Only PNG, JPG, WebP, or PDF files are supported.");
       }
     } catch (err) {
       setRxError(err instanceof Error ? err.message : "Could not read the file.");
@@ -129,7 +154,7 @@ const Billing: React.FC = () => {
 
   const saveRxToPatientProfile = () => {
     setRxError("");
-    const currentDoc = rxUrl || selectedPatient?.prescriptionUrl;
+    const currentDoc = sanitizeSafeUrl(rxUrl || selectedPatient?.prescriptionUrl);
     if (!currentDoc) {
       setRxError("Prescription document upload is mandatory.");
       return;
@@ -143,7 +168,7 @@ const Billing: React.FC = () => {
             ? {
                 ...p,
                 prescriptionUrl: currentDoc,
-                prescriptionName: rxName || p.prescriptionName || "prescription",
+                prescriptionName: sanitizeText(rxName || p.prescriptionName || "prescription", 80),
               }
             : p
         ),
@@ -152,17 +177,18 @@ const Billing: React.FC = () => {
       flashToast("✓ Prescription document attached to patient profile");
       setShowRxModal(false);
     } else {
-      if (!patientName.trim()) {
+      const cleanName = sanitizeText(patientName, 80);
+      if (!cleanName) {
         setRxError("Patient name is required to attach prescription to patient profile.");
         return;
       }
       const newPat: Patient = {
         id: uid("p"),
-        name: patientName.trim(),
+        name: cleanName,
         phone: patientPhone.trim(),
         createdAt: new Date().toISOString(),
         prescriptionUrl: currentDoc,
-        prescriptionName: rxName || "prescription",
+        prescriptionName: sanitizeText(rxName || "prescription", 80),
       };
       setData((d) => ({
         ...d,
@@ -238,8 +264,11 @@ const Billing: React.FC = () => {
   };
 
   const saveNewDoctor = async () => {
-    const name = ndForm.name.trim();
-    const hospital = ndForm.hospital.trim();
+    if (!canAddDoctor) {
+      return flashToast("Access restricted: Adding doctors is disabled for your role.", "warn");
+    }
+    const name = sanitizeText(ndForm.name, 100);
+    const hospital = sanitizeText(ndForm.hospital, 150);
     const phone = ndForm.phone.trim();
     const hospitalAddress = ndForm.hospitalAddress.trim();
 
@@ -263,7 +292,7 @@ const Billing: React.FC = () => {
     try {
       const res = await fetch("/api/doctors", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(payload),
       });
       if (res.ok) {
@@ -289,12 +318,12 @@ const Billing: React.FC = () => {
   };
 
   const openRx = (p: Patient) => {
-    const rxUrl = p.prescriptionUrl;
-    const rxName = p.prescriptionName || "prescription";
-    if (!rxUrl) return;
-    if (rxUrl.startsWith("data:image")) setViewRx({ url: rxUrl, type: "image", name: rxName });
-    else if (rxUrl.startsWith("data:application/pdf")) setViewRx({ url: rxUrl, type: "pdf", name: rxName });
-    else window.open(rxUrl, "_blank", "noopener,noreferrer");
+    const safeUrl = sanitizeSafeUrl(p.prescriptionUrl);
+    const name = sanitizeText(p.prescriptionName || "prescription", 80);
+    if (!safeUrl) return;
+    if (safeUrl.startsWith("data:image")) setViewRx({ url: safeUrl, type: "image", name });
+    else if (safeUrl.startsWith("data:application/pdf")) setViewRx({ url: safeUrl, type: "pdf", name });
+    else window.open(safeUrl, "_blank", "noopener,noreferrer");
   };
 
   const selectedPatient = patientId ? data.patients.find((p) => p.id === patientId) : undefined;
@@ -470,11 +499,15 @@ const Billing: React.FC = () => {
   const finalize = (posRef?: string) => {
     const newCounter = data.counters.invoice + 1;
     const activePat = patientId ? data.patients.find((p) => p.id === patientId) : undefined;
+    const safeRxUrl = hasNarcotic ? sanitizeSafeUrl(rxUrl || activePat?.prescriptionUrl) || undefined : undefined;
+    const safeRxName = hasNarcotic ? sanitizeText(rxName || activePat?.prescriptionName || "", 80) || undefined : undefined;
+    const cleanPatientName = sanitizeText(patientName, 80);
+    const newPatId = !patientId && cleanPatientName ? uid("p") : patientId;
     const inv: Invoice = {
       id: uid("inv"),
       number: "INV-" + newCounter,
-      patientId,
-      patientName: patientName.trim(),
+      patientId: newPatId,
+      patientName: cleanPatientName,
       patientPhone: patientPhone.trim() || undefined,
       doctorId,
       doctorName: doctorName.trim() || selectedDoctor?.name || undefined,
@@ -496,36 +529,35 @@ const Billing: React.FC = () => {
       paymentMethod: flags.paymentsMaster ? payMethod : "cash",
       posRef,
       hasNarcotic,
-      prescriptionUrl: hasNarcotic ? (rxUrl || activePat?.prescriptionUrl) : undefined,
-      prescriptionName: hasNarcotic ? (rxName || activePat?.prescriptionName) : undefined,
+      prescriptionUrl: safeRxUrl,
+      prescriptionName: safeRxName,
     };
     setData((d) => {
-      // deduct stock
+      // deduct stock clamped at zero
       const meds = d.medicines.map((m) => {
         const it = items.find((i) => i.medicineId === m.id);
         const q = it ? (Number(it.qty) || 0) : 0;
-        return it ? { ...m, stock: m.stock - q } : m;
+        return it ? { ...m, stock: Math.max(0, m.stock - q) } : m;
       });
       // add patient if new
       let patients = d.patients;
-      if (!patientId && patientName.trim()) {
+      if (!patientId && cleanPatientName && newPatId) {
         const np: Patient = {
-          id: uid("p"),
-          name: patientName.trim(),
+          id: newPatId,
+          name: cleanPatientName,
           phone: patientPhone.trim(),
           createdAt: new Date().toISOString(),
-          prescriptionUrl: hasNarcotic ? rxUrl : undefined,
-          prescriptionName: hasNarcotic ? rxName : undefined,
+          prescriptionUrl: safeRxUrl,
+          prescriptionName: safeRxName,
         };
         patients = [np, ...patients];
-        inv.patientId = np.id;
       }
       return {
         ...d,
         medicines: meds,
         invoices: [inv, ...d.invoices],
         patients,
-        counters: { ...d.counters, invoice: newCounter },
+        counters: { ...d.counters, invoice: Math.max(d.counters.invoice + 1, newCounter) },
       };
     });
     log("BILLING_CREATE", `Invoice ${inv.number} for ${patientName} — ${fmtCurrency(inv.total)}${hasNarcotic ? " (Narcotic prescription verified)" : ""}`);
@@ -815,8 +847,9 @@ const Billing: React.FC = () => {
                     variant="secondary"
                     className="flex-1 text-xs"
                     onClick={() => {
-                      const url = rxUrl || selectedPatient?.prescriptionUrl || "";
+                      const url = sanitizeSafeUrl(rxUrl || selectedPatient?.prescriptionUrl || "");
                       const name = rxName || selectedPatient?.prescriptionName || "prescription";
+                      if (!url) return;
                       if (url.startsWith("data:image")) setViewRx({ url, type: "image", name });
                       else if (url.startsWith("data:application/pdf")) setViewRx({ url, type: "pdf", name });
                       else window.open(url, "_blank", "noopener,noreferrer");
@@ -925,16 +958,18 @@ const Billing: React.FC = () => {
                 <Stethoscope className="w-4 h-4 text-sky-600" />
                 <span>Doctor Info</span>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setNdForm({ name: doctorQuery.trim(), hospital: "", hospitalAddress: "", phone: "" });
-                  setShowNewDoctor(true);
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 active:scale-95 transition-all shadow-sm"
-              >
-                <Plus className="w-3.5 h-3.5" /> Add Doctor
-              </button>
+              {canAddDoctor && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNdForm({ name: doctorQuery.trim(), hospital: "", hospitalAddress: "", phone: "" });
+                    setShowNewDoctor(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 active:scale-95 transition-all shadow-sm"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Doctor
+                </button>
+              )}
             </div>
 
             {/* If doctor is selected, show details card with clear button */}
@@ -1207,15 +1242,15 @@ const Billing: React.FC = () => {
                     const url = URL.createObjectURL(blob);
                     const link = document.createElement("a");
                     link.href = url;
-                    link.download = viewRx.name || "prescription";
+                    link.download = sanitizeFilename(viewRx.name, "prescription");
                     document.body.appendChild(link);
                     link.click();
                     document.body.removeChild(link);
                     URL.revokeObjectURL(url);
                   })
                   .catch(() => {
-                    // Fallback: open in new tab if download fails
-                    window.open(viewRx.url, "_blank", "noopener,noreferrer");
+                    const safeFallback = sanitizeSafeUrl(viewRx.url);
+                    if (safeFallback) window.open(safeFallback, "_blank", "noopener,noreferrer");
                   });
               }}>📥 Download</Button>
               <Button onClick={() => setViewRx(null)}>Close</Button>
@@ -1226,7 +1261,15 @@ const Billing: React.FC = () => {
 
       {/* Add New Patient modal */}
       {showNewPatient && (
-        <div className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="new-patient-modal-title"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setShowNewPatient(false);
+          }}
+        >
           <style>{`@keyframes np-pop { from { opacity: 0; transform: translateY(14px) scale(.97); } to { opacity: 1; transform: none; } }`}</style>
           <div className="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl w-full max-w-md p-6" style={{ animation: "np-pop .3s cubic-bezier(.22,1,.36,1) both" }}>
             <div className="flex items-center justify-between mb-4">
@@ -1234,9 +1277,9 @@ const Billing: React.FC = () => {
                 <span className="w-9 h-9 rounded-xl bg-sky-100 dark:bg-sky-900/40 text-sky-600 dark:text-sky-300 flex items-center justify-center">
                   <UserPlus className="w-4.5 h-4.5" />
                 </span>
-                <h3 className="text-lg font-extrabold text-slate-800 dark:text-slate-100">Add New Patient</h3>
+                <h3 id="new-patient-modal-title" className="text-lg font-extrabold text-slate-800 dark:text-slate-100">Add New Patient</h3>
               </div>
-              <button onClick={() => setShowNewPatient(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"><X className="w-5 h-5" /></button>
+              <button type="button" aria-label="Close dialog" onClick={() => setShowNewPatient(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"><X className="w-5 h-5" /></button>
             </div>
             <div className="space-y-3">
               <div>
@@ -1262,7 +1305,12 @@ const Billing: React.FC = () => {
 
       {/* POS Swipe Machine processing overlay */}
       {posFlow && (
-        <div className="fixed inset-0 z-[70] bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-[70] bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={posFlow.step === "done" ? "Payment Approved" : "POS Swipe Machine"}
+        >
           <style>{`
             @keyframes pos-pulse { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.06); opacity: .85; } }
             @keyframes pos-pop { from { opacity: 0; transform: scale(.5); } 60% { transform: scale(1.1); } to { transform: scale(1); } }
@@ -1383,7 +1431,7 @@ const Billing: React.FC = () => {
 
             {/* Document Upload */}
             <div>
-              <Label>Upload Prescription Document (Photo or PDF — No Size Limit) *</Label>
+              <Label>Upload Prescription Document (Photo or PDF, max 500KB) *</Label>
               {(rxUrl || selectedPatient?.prescriptionUrl) ? (
                 <div className="border border-emerald-300 dark:border-emerald-700 bg-emerald-50/70 dark:bg-emerald-950/30 rounded-xl p-3.5 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -1399,8 +1447,9 @@ const Billing: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        const url = rxUrl || selectedPatient?.prescriptionUrl || "";
+                        const url = sanitizeSafeUrl(rxUrl || selectedPatient?.prescriptionUrl || "");
                         const name = rxName || selectedPatient?.prescriptionName || "prescription";
+                        if (!url) return;
                         if (url.startsWith("data:image")) setViewRx({ url, type: "image", name });
                         else if (url.startsWith("data:application/pdf")) setViewRx({ url, type: "pdf", name });
                         else window.open(url, "_blank", "noopener,noreferrer");
@@ -1422,7 +1471,7 @@ const Billing: React.FC = () => {
                     Upload Prescription Image or PDF *
                   </span>
                   <span className="text-[11px] text-slate-400 mt-0.5">
-                    Click to browse (JPG, PNG, WebP or PDF — no file size limit)
+                    Click to browse (PNG, JPG, WebP compressed automatically, or PDF up to 500KB)
                   </span>
                   <input type="file" accept="image/*,application/pdf" className="hidden" onChange={handleRxFile} />
                 </label>

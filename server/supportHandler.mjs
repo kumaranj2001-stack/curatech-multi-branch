@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { config, getSealedVercelBlobCredentials } from "./config.mjs";
+import { isTrustedOriginUrl } from "./securityMiddleware.mjs";
 
 export const WHATSAPP_SUPPORT_NUMBER = "+91 89407 12139";
 export const WHATSAPP_SUPPORT_DIGITS = "918940712139";
@@ -369,8 +370,22 @@ async function createPresignedBlobDownloadUrl(pathname) {
   }
 }
 
+export function sanitizeTrustedOrigin(originUrl = DEFAULT_VERCEL_URL) {
+  const raw = String(originUrl || "").trim();
+  if (raw && isTrustedOriginUrl(raw)) {
+    try {
+      return new URL(raw).origin;
+    } catch {}
+  }
+  try {
+    return new URL(DEFAULT_VERCEL_URL).origin;
+  } catch {
+    return "https://curatech-multi-branch.vercel.app";
+  }
+}
+
 export async function getDesktopReleases(originUrl = DEFAULT_VERCEL_URL) {
-  const cleanOrigin = String(originUrl || DEFAULT_VERCEL_URL).replace(/\/+$/, "");
+  const cleanOrigin = sanitizeTrustedOrigin(originUrl);
   const vercelUrl = cleanOrigin.includes("vercel.app") ? cleanOrigin : DEFAULT_VERCEL_URL;
 
   let releaseTag = "v1.0.0";
@@ -568,6 +583,7 @@ export async function getDesktopReleases(originUrl = DEFAULT_VERCEL_URL) {
 
 export async function resolveDirectInstaller(platformId = "", originUrl = DEFAULT_VERCEL_URL) {
   const catalogData = await getDesktopReleases(originUrl);
+  const safeOrigin = sanitizeTrustedOrigin(originUrl);
   const item = catalogData.releases.find((r) => r.id === platformId && r.actionType === "installer");
   if (!item || !item.ready) {
     return {
@@ -580,7 +596,9 @@ export async function resolveDirectInstaller(platformId = "", originUrl = DEFAUL
   }
 
   let finalDownloadUrl = item.downloadUrl;
-  if (item.source === "vercel-blob") {
+  if (item.source === "vercel-public" && item.downloadUrl?.startsWith("/")) {
+    finalDownloadUrl = `${safeOrigin}${item.downloadUrl}`;
+  } else if (item.source === "vercel-blob") {
     const blobMeta = catalogData._internalBlobs?.[platformId];
     if (blobMeta?.isPrivate && blobMeta.pathname) {
       const signed = await createPresignedBlobDownloadUrl(blobMeta.pathname);
@@ -607,10 +625,8 @@ export async function resolveDirectInstaller(platformId = "", originUrl = DEFAUL
   };
 }
 
-export function buildDesktopLauncherFile(platform = "windows", originUrl = "http://localhost:5173") {
-  const safeUrl = /^https?:\/\//i.test(String(originUrl || ""))
-    ? String(originUrl).trim()
-    : "http://localhost:5173";
+export function buildDesktopLauncherFile(platform = "windows", originUrl = DEFAULT_VERCEL_URL) {
+  const safeUrl = sanitizeTrustedOrigin(originUrl).replace(/[\r\n\t\s"'<>\\]/g, "");
 
   const p = String(platform || "windows").toLowerCase();
   if (p === "macos" || p === "mac") {
@@ -625,7 +641,7 @@ export function buildDesktopLauncherFile(platform = "windows", originUrl = "http
     return {
       filename: "curatech-pharmacy.desktop",
       contentType: "text/plain; charset=utf-8",
-      content: `[Desktop Entry]\nVersion=1.0\nType=Application\nName=CuraTech Pharmacy ERP\nComment=CuraTech Pharmacy Management System\nExec=xdg-open ${safeUrl}\nTerminal=false\nCategories=Office;MedicalSoftware;\n`,
+      content: `[Desktop Entry]\nVersion=1.0\nType=Application\nName=CuraTech Pharmacy ERP\nComment=CuraTech Pharmacy Management System\nExec=xdg-open '${safeUrl}'\nTerminal=false\nCategories=Office;MedicalSoftware;\n`,
     };
   }
   return {
@@ -640,12 +656,24 @@ function round2(n) {
 }
 
 export function computeGstFilingSummary({ invoices = [], grns = [], from = "", to = "", branchId = "" } = {}) {
-  const fromMs = from ? new Date(`${from}T00:00:00`).getTime() : null;
-  const toMs = to ? new Date(`${to}T23:59:59.999`).getTime() : null;
+  const parseDateBound = (val, isEnd) => {
+    if (!val) return null;
+    const s = String(val).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return NaN;
+    return new Date(`${s}T${isEnd ? "23:59:59.999" : "00:00:00.000"}Z`).getTime();
+  };
+  const fromMs = parseDateBound(from, false);
+  const toMs = parseDateBound(to, true);
+  if ((from && !Number.isFinite(fromMs)) || (to && !Number.isFinite(toMs))) {
+    throw new Error("Invalid date filter format. Expected YYYY-MM-DD.");
+  }
 
   const inRange = (dateStr) => {
-    if (!dateStr) return !fromMs && !toMs;
-    const ms = new Date(dateStr).getTime();
+    if (!dateStr) return fromMs === null && toMs === null;
+    const raw = String(dateStr).trim();
+    const ms = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+      ? new Date(`${raw}T12:00:00.000Z`).getTime()
+      : new Date(raw).getTime();
     if (!Number.isFinite(ms)) return false;
     if (fromMs !== null && ms < fromMs) return false;
     if (toMs !== null && ms > toMs) return false;
@@ -684,25 +712,29 @@ export function computeGstFilingSummary({ invoices = [], grns = [], from = "", t
         : 1;
 
       let computedTaxSum = 0;
+      const isTaxInclusiveMrp = !inv.taxAmount;
       for (const it of items) {
         const lineGross = (Number(it.qty) || 0) * (Number(it.price) || 0) * discRatio;
-        const rate = Number(it.gst) || 0;
-        const lineTax = (lineGross * rate) / 100;
-        invTaxable += lineGross;
+        const rate = Math.max(0, Number(it.gst) || 0);
+        const lineTax = isTaxInclusiveMrp
+          ? (rate > 0 ? (lineGross * rate) / (100 + rate) : 0)
+          : (lineGross * rate) / 100;
+        const lineTaxable = isTaxInclusiveMrp ? lineGross - lineTax : lineGross;
+        invTaxable += lineTaxable;
         computedTaxSum += lineTax;
 
         if (!slabMap.has(rate)) {
           slabMap.set(rate, { rate, taxableValue: 0, cgst: 0, sgst: 0, totalTax: 0, invoiceCount: 0, itemCount: 0 });
         }
         const entry = slabMap.get(rate);
-        entry.taxableValue += lineGross;
+        entry.taxableValue += lineTaxable;
         entry.cgst += lineTax / 2;
         entry.sgst += lineTax / 2;
         entry.totalTax += lineTax;
         entry.itemCount += 1;
         invSlabs.add(rate);
       }
-      if (!inv.taxAmount && computedTaxSum > 0) invTax = computedTaxSum;
+      if (isTaxInclusiveMrp && computedTaxSum > 0) invTax = computedTaxSum;
     } else {
       invTaxable = Math.max(0, (Number(inv.subtotal) || 0) - (Number(inv.discount) || 0));
       const entry = slabMap.get(0);

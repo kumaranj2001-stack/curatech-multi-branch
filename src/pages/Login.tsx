@@ -16,16 +16,18 @@ const Login: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
 
-  /* Sign-in stays available at all times — no attempt counter or lockout */
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr("");
     setLoading(true);
-    setTimeout(() => {
-      const r = login(sanitizeUsername(u), sanitizePassword(p));
-      if (!r.ok) setErr(r.message || "Login failed");
+    try {
+      const r = await login(sanitizeUsername(u), sanitizePassword(p));
+      if (!r.ok) setErr(r.message || "Invalid username or password");
+    } catch {
+      setErr("Unable to sign in right now. Please try again.");
+    } finally {
       setLoading(false);
-    }, 200);
+    }
   };
 
   const cloudState = cloudError ? "error" : cloudSyncing ? "syncing" : cloudReady ? "ready" : "connecting";
@@ -79,7 +81,7 @@ const Login: React.FC = () => {
                 {cloudState === "ready" ? "CLOUD LIVE" : cloudState === "error" ? "CLOUD ERROR" : "CONNECTING"}
               </span>
             </div>
-            <svg viewBox="0 0 480 64" className="w-full h-14" preserveAspectRatio="none">
+            <svg aria-hidden="true" focusable="false" viewBox="0 0 480 64" className="w-full h-14" preserveAspectRatio="none">
               <path
                 className="ecg-path"
                 d="M0 32 H70 L82 32 L92 12 L104 52 L116 24 L126 32 H200 L212 32 L222 16 L234 48 L246 32 H330 L342 32 L352 10 L364 54 L376 26 L386 32 H480"
@@ -109,14 +111,16 @@ const Login: React.FC = () => {
           </div>
         </div>
 
-        <div className="relative text-[11px] text-slate-500">© {new Date().getFullYear()} CuraTech · Secure session, ends on close</div>
+        <div className="relative text-[11px] text-slate-300">© {new Date().getFullYear()} CuraTech · Secure session, ends on close</div>
       </aside>
 
       {/* ── Form panel ── */}
       <main className="relative flex-1 flex items-center justify-center p-6">
         <button
+          type="button"
           onClick={toggle}
-          className="absolute top-4 right-4 w-10 h-10 rounded-xl flex items-center justify-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm hover:shadow-md hover:scale-105 active:scale-95 transition-all text-slate-600 dark:text-slate-300"
+          aria-label={theme === "light" ? "Switch to Dark Mode" : "Switch to Light Mode"}
+          className="absolute top-4 right-4 w-10 h-10 rounded-xl flex items-center justify-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm hover:shadow-md hover:scale-105 active:scale-95 transition-all text-slate-700 dark:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
           title={theme === "light" ? "Switch to Dark Mode" : "Switch to Light Mode"}
         >
           {theme === "light" ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
@@ -140,15 +144,17 @@ const Login: React.FC = () => {
 
             <form onSubmit={submit} className="space-y-4">
               <div>
-                <Label>Username</Label>
+                <Label htmlFor="login-username">Username</Label>
                 <div className="relative">
-                  <UserRound className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
-                  <Input className="pl-9" value={u} onChange={(e) => setU(e.target.value)} placeholder="Enter username" autoFocus required />
+                  <UserRound aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
+                  <Input id="login-username" autoComplete="username" className="pl-9" value={u} onChange={(e) => setU(e.target.value)} placeholder="Enter username" autoFocus required />
                 </div>
               </div>
               <div>
-                <Label>Password</Label>
+                <Label htmlFor="login-password">Password</Label>
                 <PasswordInput
+                  id="login-password"
+                  autoComplete="current-password"
                   leftIcon={<Lock className="w-4 h-4" />}
                   value={p}
                   onChange={(e) => setP(e.target.value)}
@@ -158,22 +164,22 @@ const Login: React.FC = () => {
               </div>
 
               {cloudState === "connecting" && (
-                <div className="text-amber-700 dark:text-amber-300 text-sm bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2">
+                <div role="status" aria-live="polite" className="text-amber-800 dark:text-amber-300 text-sm bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2">
                   Connecting to Firebase cloud data...
                 </div>
               )}
               {cloudState === "syncing" && (
-                <div className="text-amber-700 dark:text-amber-300 text-sm bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2">
+                <div role="status" aria-live="polite" className="text-amber-800 dark:text-amber-300 text-sm bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2">
                   Syncing cloud data...
                 </div>
               )}
               {cloudError && (
-                <div className="text-rose-600 dark:text-rose-400 text-sm bg-rose-50 dark:bg-rose-900/30 border border-rose-200 dark:border-rose-800 rounded-lg px-3 py-2">
+                <div role="alert" className="text-rose-700 dark:text-rose-300 text-sm bg-rose-50 dark:bg-rose-900/30 border border-rose-200 dark:border-rose-800 rounded-lg px-3 py-2">
                   Firebase connection error: {cloudError}
                 </div>
               )}
               {err && (
-                <div className="text-rose-600 dark:text-rose-400 text-sm bg-rose-50 dark:bg-rose-900/30 border border-rose-200 dark:border-rose-800 rounded-lg px-3 py-2">
+                <div role="alert" className="text-rose-700 dark:text-rose-300 text-sm bg-rose-50 dark:bg-rose-900/30 border border-rose-200 dark:border-rose-800 rounded-lg px-3 py-2">
                   {err}
                 </div>
               )}
@@ -185,7 +191,7 @@ const Login: React.FC = () => {
             </form>
           </div>
 
-          <p className="text-center text-xs text-slate-400 dark:text-slate-500 mt-5 rise rise-3">
+          <p className="text-center text-xs text-slate-600 dark:text-slate-400 mt-5 rise rise-3">
             Session ends automatically when you close the app ·{" "}
             <button
               type="button"

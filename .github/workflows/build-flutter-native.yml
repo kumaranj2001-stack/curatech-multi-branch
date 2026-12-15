@@ -9,6 +9,9 @@ on:
       - "flutter_app/**"
       - ".github/workflows/build-flutter-native.yml"
 
+permissions:
+  contents: read
+
 jobs:
   analyze-and-test:
     runs-on: ubuntu-latest

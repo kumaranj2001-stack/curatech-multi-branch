@@ -33,7 +33,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _error = '';
       _submitting = true;
     });
-    final res = widget.store.login(_userCtrl.text, _passCtrl.text);
+    final res = await widget.store.login(_userCtrl.text, _passCtrl.text);
     if (!mounted) return;
     setState(() {
       _submitting = false;

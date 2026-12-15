@@ -98,7 +98,7 @@ export function getSafeIntegrationStatus() {
   };
 }
 
-export const config = {
+export const config = Object.freeze({
   port: parseInt(process.env.PORT || "3001", 10),
   openRouter: Object.freeze({
     isConfigured: Boolean(resolvedOpenRouterKey),
@@ -111,8 +111,8 @@ export const config = {
     isConfigured: Boolean(resolvedBlobToken && resolvedBlobStoreId),
     apiEndpoint: "https://blob.vercel-storage.com",
   }),
-  firebase: resolvedFirebase,
-};
+  firebase: Object.freeze(resolvedFirebase),
+});
 
 _sealedSecrets.set(config.vercelBlob, Object.freeze({
   storeId: resolvedBlobStoreId,

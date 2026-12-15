@@ -89,10 +89,23 @@ const Layout: React.FC<{ page: PageId; setPage: (p: PageId) => void; children: R
 
   return (
     <div className="h-screen [height:100dvh] flex overflow-hidden bg-slate-50 dark:bg-slate-900 transition-colors">
-      {/* Sidebar — hover-expanding rail on desktop, drawer on mobile */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-3 focus:py-2 focus:rounded-lg focus:bg-sky-700 focus:text-white focus:text-sm focus:font-semibold"
+      >
+        Skip to main content
+      </a>
+      {/* Sidebar — hover- and focus-expanding rail on desktop, drawer on mobile */}
       <aside
+        aria-label="Primary sidebar"
         onMouseEnter={() => setHoverOpen(true)}
         onMouseLeave={() => setHoverOpen(false)}
+        onFocus={() => setHoverOpen(true)}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setHoverOpen(false);
+          }
+        }}
         className={cn(
           "fixed lg:static inset-y-0 left-0 z-40 bg-white dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 flex flex-col overflow-y-auto",
           "transition-all duration-300 ease-in-out",
@@ -112,24 +125,27 @@ const Layout: React.FC<{ page: PageId; setPage: (p: PageId) => void; children: R
             <div className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">Pharmacy Suite</div>
           </div>
         </div>
-        <nav className="overflow-x-hidden py-3 px-2">
+        <nav aria-label="Main navigation" className="overflow-x-hidden py-3 px-2">
           {items.map((n) => (
             <button
+              type="button"
               key={n.id}
               title={n.label}
+              aria-label={n.label}
+              aria-current={page === n.id ? "page" : undefined}
               onClick={() => {
                 setPage(n.id);
                 setOpen(false);
               }}
               className={cn(
-                "w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mb-0.5 transition-colors",
+                "w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium mb-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500",
                 rail && "lg:justify-center lg:px-0",
                 page === n.id
                   ? "bg-sky-50 dark:bg-sky-900/40 text-sky-700 dark:text-sky-300"
                   : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-700"
               )}
             >
-              <span className="text-lg shrink-0">{n.icon}</span>
+              <span aria-hidden="true" className="text-lg shrink-0">{n.icon}</span>
               <span className={cn("whitespace-nowrap transition-all duration-200", rail && "lg:w-0 lg:opacity-0 lg:overflow-hidden")}>{n.label}</span>
             </button>
           ))}
@@ -169,9 +185,11 @@ const Layout: React.FC<{ page: PageId; setPage: (p: PageId) => void; children: R
           <div className="flex items-start justify-between gap-2 sm:gap-4">
             <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
               <button
-                onClick={() => setOpen(true)}
-                aria-label="Open navigation menu"
-                className="lg:hidden w-10 h-10 -ml-1 rounded-lg flex items-center justify-center text-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 shrink-0"
+                type="button"
+                onClick={() => setOpen((v) => !v)}
+                aria-label={open ? "Close navigation menu" : "Open navigation menu"}
+                aria-expanded={open}
+                className="lg:hidden w-10 h-10 -ml-1 rounded-lg flex items-center justify-center text-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 shrink-0"
               >
                 ☰
               </button>
@@ -211,8 +229,10 @@ const Layout: React.FC<{ page: PageId; setPage: (p: PageId) => void; children: R
             </div>
             <div className="flex items-center gap-3 shrink-0">
               <button
+                type="button"
                 onClick={toggle}
-                className="w-9 h-9 rounded-lg flex items-center justify-center text-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 transition"
+                aria-label={theme === "light" ? "Switch to Dark Mode" : "Switch to Light Mode"}
+                className="w-9 h-9 rounded-lg flex items-center justify-center text-lg bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 transition"
                 title={theme === "light" ? "Switch to Dark Mode" : "Switch to Light Mode"}
               >
                 {theme === "light" ? "🌙" : "☀️"}
@@ -223,12 +243,12 @@ const Layout: React.FC<{ page: PageId; setPage: (p: PageId) => void; children: R
             </div>
           </div>
           {cloudError && (
-            <div className="mt-3 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-900/20 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+            <div role="alert" className="mt-3 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-900/20 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
               Firebase sync error: {cloudError}
             </div>
           )}
         </header>
-        <main className="flex-1 min-h-0 p-4 lg:p-6 overflow-y-auto overflow-x-hidden">
+        <main id="main-content" tabIndex={-1} className="flex-1 min-h-0 p-4 lg:p-6 overflow-y-auto overflow-x-hidden focus:outline-none">
           <div className="mx-auto w-full max-w-[1500px]">{children}</div>
         </main>
       </div>

@@ -65,10 +65,11 @@ function normalizeDate(input: unknown): string {
 }
 
 function num(value: unknown, fallback = 0): number {
-  if (typeof value === "number") return Number.isFinite(value) ? value : fallback;
+  const safeFallback = Math.max(0, fallback);
+  if (typeof value === "number") return Number.isFinite(value) ? Math.max(0, value) : safeFallback;
   const cleaned = String(value ?? "").replace(/₹/g, "").replace(/,/g, "").trim();
   const parsed = Number(cleaned);
-  return Number.isFinite(parsed) ? parsed : fallback;
+  return Number.isFinite(parsed) ? Math.max(0, parsed) : safeFallback;
 }
 
 function readValue(record: Record<string, unknown>, keys: string[]): unknown {
@@ -81,11 +82,13 @@ function readValue(record: Record<string, unknown>, keys: string[]): unknown {
   return undefined;
 }
 
-function findFirstDeep(source: unknown, keys: string[]): unknown {
-  if (!source || typeof source !== "object") return undefined;
+const MAX_QR_DEPTH = 12;
+
+function findFirstDeep(source: unknown, keys: string[], depth = 0): unknown {
+  if (depth > MAX_QR_DEPTH || !source || typeof source !== "object") return undefined;
   if (Array.isArray(source)) {
-    for (const item of source) {
-      const found = findFirstDeep(item, keys);
+    for (const item of source.slice(0, 500)) {
+      const found = findFirstDeep(item, keys, depth + 1);
       if (found !== undefined) return found;
     }
     return undefined;
@@ -97,7 +100,7 @@ function findFirstDeep(source: unknown, keys: string[]): unknown {
 
   for (const value of Object.values(record)) {
     if (value && typeof value === "object") {
-      const found = findFirstDeep(value, keys);
+      const found = findFirstDeep(value, keys, depth + 1);
       if (found !== undefined) return found;
     }
   }
@@ -109,17 +112,18 @@ function looksLikeItemRecord(record: Record<string, unknown>) {
   return keys.some((k) => ITEM_NAME_KEYS.includes(k)) || keys.some((k) => BATCH_KEYS.includes(k)) || keys.some((k) => STRIPS_KEYS.includes(k)) || keys.some((k) => BUY_KEYS.includes(k));
 }
 
-function findItemArraysDeep(source: unknown, acc: Record<string, unknown>[][] = []): Record<string, unknown>[][] {
-  if (!source || typeof source !== "object") return acc;
+function findItemArraysDeep(source: unknown, acc: Record<string, unknown>[][] = [], depth = 0): Record<string, unknown>[][] {
+  if (depth > MAX_QR_DEPTH || !source || typeof source !== "object") return acc;
   if (Array.isArray(source)) {
-    const objects = source.filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x));
+    const bounded = source.slice(0, 500);
+    const objects = bounded.filter((x): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x));
     if (objects.length && objects.some(looksLikeItemRecord)) acc.push(objects);
-    source.forEach((item) => findItemArraysDeep(item, acc));
+    bounded.forEach((item) => findItemArraysDeep(item, acc, depth + 1));
     return acc;
   }
 
   Object.values(source as Record<string, unknown>).forEach((value) => {
-    if (value && typeof value === "object") findItemArraysDeep(value, acc);
+    if (value && typeof value === "object") findItemArraysDeep(value, acc, depth + 1);
   });
   return acc;
 }
@@ -302,6 +306,12 @@ export function parseQrInvoicePayload(text: string): ParsedQrInvoice {
 }
 
 export async function decodeQrFromImageFile(file: File): Promise<string> {
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error("QR image file exceeds the 10 MB limit.");
+  }
+  if (file.type === "image/svg+xml" || file.name.toLowerCase().endsWith(".svg")) {
+    throw new Error("SVG files are not allowed for QR decoding. Upload PNG, JPG, or WebP.");
+  }
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ""));
@@ -320,8 +330,12 @@ export async function decodeQrFromImageFile(file: File): Promise<string> {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas not supported in this browser");
 
-  canvas.width = image.naturalWidth || image.width;
-  canvas.height = image.naturalHeight || image.height;
+  const MAX_CANVAS_SIDE = 2048;
+  const rawW = Math.max(1, image.naturalWidth || image.width);
+  const rawH = Math.max(1, image.naturalHeight || image.height);
+  const scale = Math.min(1, MAX_CANVAS_SIDE / Math.max(rawW, rawH));
+  canvas.width = Math.max(1, Math.round(rawW * scale));
+  canvas.height = Math.max(1, Math.round(rawH * scale));
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
   const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
 

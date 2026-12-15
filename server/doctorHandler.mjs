@@ -3,6 +3,9 @@
  * Handles CRUD operations, search filtering, and validation for doctors.
  */
 
+import crypto from "node:crypto";
+import { isValidDocumentId } from "./securityMiddleware.mjs";
+
 export function listDoctors(doctors = [], query = {}) {
   const q = String(query.q || query.search || "").trim().toLowerCase();
   const digits = q.replace(/\D/g, "");
@@ -55,8 +58,14 @@ export function createDoctor(payload = {}, doctors = []) {
     return res;
   }
 
+  if (payload.id !== undefined && !isValidDocumentId(String(payload.id))) {
+    const err = new Error("Invalid doctor identifier format.");
+    err.statusCode = 400;
+    throw err;
+  }
+
   const newDoc = cleanObject({
-    id: payload.id || `doc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    id: payload.id ? String(payload.id).trim() : `doc_${crypto.randomUUID()}`,
     name,
     hospital,
     hospitalAddress: hospitalAddress || undefined,
@@ -103,7 +112,9 @@ export function updateDoctor(id, patch = {}, doctors = []) {
 
   const updatedRaw = {
     ...current,
-    ...patch,
+    id: current.id,
+    branchId: current.branchId,
+    createdAt: current.createdAt,
     name,
     hospital,
     hospitalAddress: hospitalAddress || undefined,

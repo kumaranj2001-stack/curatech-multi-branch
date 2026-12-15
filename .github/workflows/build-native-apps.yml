@@ -32,7 +32,7 @@ on:
         default: ""
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-desktop:
@@ -76,14 +76,24 @@ jobs:
 
       - name: Install project dependencies & Electron builder
         run: |
-          npm ci || npm install
+          npm ci
           npm install --no-save electron electron-builder
 
       - name: Configure Vercel Portal URL in electron/config.json
         env:
           TARGET_VERCEL_URL: ${{ github.event.inputs.vercel_url || vars.VERCEL_APP_URL || 'https://curatech-multi-branch.vercel.app' }}
         run: |
-          node -e "const fs=require('fs'); const p='electron/config.json'; const c=JSON.parse(fs.readFileSync(p,'utf8')); c.vercelUrl=process.env.TARGET_VERCEL_URL; fs.writeFileSync(p, JSON.stringify(c, null, 2));"
+          node -e "
+            const fs = require('fs');
+            const raw = String(process.env.TARGET_VERCEL_URL || '').trim();
+            let u;
+            try { u = new URL(raw); } catch { console.error('Invalid vercel_url:', raw); process.exit(1); }
+            if (u.protocol !== 'https:' || !u.hostname) { console.error('vercel_url must use https:', raw); process.exit(1); }
+            const p = 'electron/config.json';
+            const c = JSON.parse(fs.readFileSync(p, 'utf8'));
+            c.vercelUrl = u.toString().replace(/\/+$/, '');
+            fs.writeFileSync(p, JSON.stringify(c, null, 2));
+          "
 
       - name: Build web bundle (dist)
         env:
@@ -101,8 +111,15 @@ jobs:
         env:
           CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          IS_RELEASE: ${{ (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != '') && 'true' || 'false' }}
         run: |
-          if [ -z "$CSC_LINK" ]; then echo "::notice::WIN_CSC_LINK not configured; building unsigned Windows installers. Add WIN_CSC_LINK and WIN_CSC_KEY_PASSWORD secrets for Authenticode signing."; fi
+          if [ -z "$CSC_LINK" ]; then
+            if [ "$IS_RELEASE" = "true" ]; then
+              echo "::error::WIN_CSC_LINK secret is required for tagged Windows release builds."
+              exit 1
+            fi
+            echo "::notice::WIN_CSC_LINK not configured; building unsigned Windows verification installers."
+          fi
           npx electron-builder ${{ matrix.platform_args }} --config electron-builder.yml --publish never
         shell: bash
 
@@ -114,9 +131,14 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IS_RELEASE: ${{ (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != '') && 'true' || 'false' }}
         run: |
           if [ -z "$CSC_LINK" ]; then
-            echo "::notice::MAC_CSC_LINK not configured; building unsigned macOS DMG (x64 + arm64). Add MAC_CSC_LINK and MAC_CSC_KEY_PASSWORD for notarized distribution."
+            if [ "$IS_RELEASE" = "true" ]; then
+              echo "::error::MAC_CSC_LINK secret is required for tagged macOS release builds."
+              exit 1
+            fi
+            echo "::notice::MAC_CSC_LINK not configured; building unsigned macOS verification DMG."
             export CSC_IDENTITY_AUTO_DISCOVERY=false
             npx electron-builder ${{ matrix.platform_args }} --config electron-builder.yml --publish never -c.mac.identity=null -c.mac.hardenedRuntime=false
           else
@@ -162,7 +184,7 @@ jobs:
 
       - name: Install web dependencies & Capacitor Android
         run: |
-          npm ci || npm install
+          npm ci
           npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
 
       - name: Build web assets (dist)
@@ -180,6 +202,12 @@ jobs:
         env:
           CURATECH_APP_URL: ${{ github.event.inputs.vercel_url || vars.VERCEL_APP_URL || 'https://curatech-multi-branch.vercel.app' }}
         run: |
+          node -e "
+            const raw = String(process.env.CURATECH_APP_URL || '').trim();
+            let u;
+            try { u = new URL(raw); } catch { console.error('Invalid CURATECH_APP_URL:', raw); process.exit(1); }
+            if (u.protocol !== 'https:' || !u.hostname) { console.error('CURATECH_APP_URL must use https:', raw); process.exit(1); }
+          "
           if [ ! -d "android" ]; then npx cap add android; fi
           npx cap sync android
           node -e "
@@ -227,20 +255,35 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          IS_RELEASE: ${{ (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != '') && 'true' || 'false' }}
         run: |
           mkdir -p release
           cd android
           chmod +x gradlew
+          GRADLE_USER_PROPS="${HOME}/.gradle/gradle.properties"
+          cleanup_keystore() {
+            rm -f release-keystore.jks "${GRADLE_USER_PROPS}"
+          }
+          trap cleanup_keystore EXIT
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release-keystore.jks
-            ./gradlew assembleRelease \
-              -Pandroid.injected.signing.store.file="$(pwd)/release-keystore.jks" \
-              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
-              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
-              -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+            chmod 600 release-keystore.jks
+            mkdir -p "${HOME}/.gradle"
+            umask 077
+            {
+              printf "android.injected.signing.store.file=%s/release-keystore.jks\n" "$(pwd)"
+              printf "android.injected.signing.store.password=%s\n" "$ANDROID_KEYSTORE_PASSWORD"
+              printf "android.injected.signing.key.alias=%s\n" "$ANDROID_KEY_ALIAS"
+              printf "android.injected.signing.key.password=%s\n" "$ANDROID_KEY_PASSWORD"
+            } > "${GRADLE_USER_PROPS}"
+            ./gradlew assembleRelease
             cp app/build/outputs/apk/release/app-release.apk ../release/CuraTech-Pharmacy-v1.0.0.apk
           else
-            echo "::notice::ANDROID_KEYSTORE_BASE64 not configured; building debug-signed APK."
+            if [ "$IS_RELEASE" = "true" ]; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 secret is required for tagged Android release builds."
+              exit 1
+            fi
+            echo "::notice::ANDROID_KEYSTORE_BASE64 not configured; building debug APK for verification only."
             ./gradlew assembleDebug
             cp app/build/outputs/apk/debug/app-debug.apk ../release/CuraTech-Pharmacy-v1.0.0.apk
           fi
@@ -255,7 +298,7 @@ jobs:
   upload-vercel-blob:
     name: Upload Installers to Vercel Blob Store
     needs: [build-desktop, build-android]
-    if: always() && (needs.build-desktop.result == 'success' || needs.build-android.result == 'success')
+    if: needs.build-desktop.result == 'success' && needs.build-android.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -284,13 +327,15 @@ jobs:
           BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
           RELEASE_VERSION: "1.0.0"
         run: |
-          npm install --no-save @vercel/blob
+          npm ci --ignore-scripts --omit=dev
           node scripts/upload-blob-releases.mjs all-releases
 
   publish-release:
     name: Publish GitHub Release
     needs: [build-desktop, build-android]
-    if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
+    permissions:
+      contents: write
+    if: needs.build-desktop.result == 'success' && needs.build-android.result == 'success' && (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != '')
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts

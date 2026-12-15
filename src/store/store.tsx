@@ -5,14 +5,24 @@ import {
   deleteField,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   setDoc,
   writeBatch,
 } from "firebase/firestore";
-import { db } from "../firebase";
+import { signOut } from "firebase/auth";
+import { db, firebaseAuth } from "../firebase";
 import { flashToast } from "../utils/helpers";
+import {
+  getSessionAuthHeaders,
+  hashPasswordClient,
+  isPasswordHashed,
+  sanitizeSafeUrl,
+  setSessionAuthToken,
+  verifyPasswordClient,
+} from "../utils/security";
 import type { AppData, AuditLog, Branch, Doctor, FeatureFlags, GRN, Invoice, Medicine, Patient, PaymentSettings, ReturnEntry, StaffPlanLimits, StaffPlanTier, Supplier, User } from "./types";
-import { DEFAULT_CUSTOM_STAFF_LIMITS, DEFAULT_FEATURE_FLAGS, DEFAULT_STAFF_PLAN, isStaffPlanTier, planAllowsMultiBranch, getAuditRetentionMs } from "./types";
+import { canCreateAccount, DEFAULT_CUSTOM_STAFF_LIMITS, DEFAULT_FEATURE_FLAGS, DEFAULT_STAFF_PLAN, planAllowsMultiBranch, getAuditRetentionMs, staffPlanLimits } from "./types";
 
 const DATA_KEY = "curatech_pharma_data_v3";
 const SESSION_KEY = "curatech_pharma_session_v3";
@@ -84,7 +94,16 @@ function getLocalData(): AppData | null {
 }
 
 function saveLocalData(data: AppData) {
-  localStorage.setItem(DATA_KEY, JSON.stringify(data));
+  try {
+    // Never write user password hashes or plaintext passwords to localStorage
+    const safeToCache: AppData = {
+      ...data,
+      users: (data.users || []).map((u) => sanitizeSessionUser(u)),
+    };
+    localStorage.setItem(DATA_KEY, JSON.stringify(safeToCache));
+  } catch {
+    // Ignore QuotaExceededError so UI and cloud sync never crash
+  }
 }
 
 function ensureDefaults(data: AppData): AppData {
@@ -105,12 +124,6 @@ function ensureDefaults(data: AppData): AppData {
   };
 
   if (!next.branches.find((b) => b.id === starterBranch.id)) next.branches.unshift(starterBranch);
-
-  // Developer role safeguard for primary account
-  const devUser = next.users.find((u) => u.username === "curatech");
-  if (devUser && devUser.role !== "developer") {
-    devUser.role = "developer";
-  }
   return next;
 }
 
@@ -165,12 +178,16 @@ function inScope(record: { branchId?: string } | undefined, branchId: string | n
   return rBranch === branchId;
 }
 
-function scopeData(full: AppData, branchId: string | null): AppData {
-  if (!branchId) return full;
+function scopeData(full: AppData, branchId: string | null, callerRole?: string): AppData {
+  const baseUsers = callerRole === "developer"
+    ? full.users
+    : (full.users || []).filter((u) => u.role !== "developer" && u.username !== "curatech" && u.username !== "guru");
+  if (!branchId) return { ...full, users: baseUsers };
   const next = { ...full } as AppData;
   for (const key of SCOPED_KEYS) {
     (next as unknown as Record<ScopedKey, unknown[]>)[key] = (full[key] as Array<{ branchId?: string }>).filter((r) => inScope(r, branchId));
   }
+  next.users = baseUsers.filter((u) => u.branchId === branchId);
   return next;
 }
 
@@ -249,7 +266,13 @@ function mergeBranchRestore(full: AppData, incoming: AppData, branchId: string):
       ...incomingUsers,
     ],
     medicines: [...keepOthers(full.medicines), ...stampBranch(slice.medicines, branchId)],
-    patients: [...keepOthers(full.patients), ...stampBranch(slice.patients, branchId)],
+    patients: [
+      ...keepOthers(full.patients),
+      ...stampBranch(slice.patients, branchId).map((p) => ({
+        ...p,
+        prescriptionUrl: p.prescriptionUrl ? sanitizeSafeUrl(p.prescriptionUrl) || undefined : undefined,
+      })),
+    ],
     doctors: [...keepOthers(full.doctors || []), ...stampBranch(slice.doctors || [], branchId)],
     invoices: [...keepOthers(full.invoices), ...stampBranch(slice.invoices, branchId)],
     suppliers: [...keepOthers(full.suppliers), ...stampBranch(slice.suppliers, branchId)],
@@ -494,7 +517,7 @@ interface StoreCtx {
   setBranchPayment: (branchId: string, patch: Partial<PaymentSettings>) => void;
   branchProfiles: Record<string, import("./types").StoreProfile>;
   setBranchProfile: (branchId: string, patch: Partial<import("./types").StoreProfile>) => void;
-  login: (username: string, password: string) => { ok: boolean; message?: string };
+  login: (username: string, password: string) => Promise<{ ok: boolean; message?: string }>;
   logout: () => void;
   log: (action: string, details?: string) => void;
   flashToast: typeof flashToast;
@@ -557,6 +580,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   customStaffPlanLimitsRef.current = customStaffPlanLimits;
 
   const setFlagsBatch = useCallback((patch: Partial<FeatureFlags>) => {
+    if (actingRoleRef.current !== "developer") return;
     setFlags((prev) => {
       const next = { ...prev, ...patch };
       if (db) {
@@ -580,6 +604,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const setFlag = useCallback((key: keyof FeatureFlags, value: boolean) => {
+    const role = actingRoleRef.current;
+    const allowed = role === "developer" || (key === "minStockFeature" && role === "admin");
+    if (!allowed) return;
     setFlags((prev) => {
       const next = { ...prev, [key]: value };
       if (db) {
@@ -652,6 +679,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [branchProfiles, setBranchProfiles] = useState<Record<string, import("./types").StoreProfile>>({});
 
   const setBranchProfile = useCallback((branchId: string, patch: Partial<import("./types").StoreProfile>) => {
+    const user = currentUserRef.current;
+    if (!user) return;
+    if (user.role !== "developer" && user.role !== "superadmin" && user.branchId !== branchId) return;
     setBranchProfiles((prev) => {
       const current = prev[branchId] || {};
       const next = { ...current };
@@ -674,6 +704,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const setBranchPayment = useCallback((branchId: string, patch: Partial<PaymentSettings>) => {
+    const user = currentUserRef.current;
+    if (!user) return;
+    if (user.role !== "developer" && user.role !== "superadmin" && user.branchId !== branchId) return;
     setBranchPayments((prev) => {
       const current = prev[branchId] || {};
       const next: PaymentSettings = { ...current };
@@ -696,6 +729,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const setPayment = useCallback((patch: Partial<PaymentSettings>) => {
+    const user = currentUserRef.current;
+    if (!user || (user.role !== "developer" && user.role !== "superadmin")) return;
     setPaymentState((prev) => {
       // Build local next-state AND a Firestore wire payload that uses
       // deleteField() for removed keys, so the field is truly deleted in
@@ -793,27 +828,27 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const scopeBranch = scopeBranchOf(currentUser, viewBranchId);
 
   // Pages read only their own branch's data
-  const data = useMemo(() => scopeData(fullData, scopeBranch), [fullData, scopeBranch]);
+  const data = useMemo(() => scopeData(fullData, scopeBranch, currentUser?.role), [fullData, scopeBranch, currentUser?.role]);
 
   const applyUpdate = useCallback((updater: (d: AppData) => AppData) => {
-    setDataRaw((prevFull) => {
-      const branchId = scopeBranchOf(currentUserRef.current, viewBranchRef.current);
-      const scopedPrev = scopeData(prevFull, branchId);
-      const scopedNext = updater(scopedPrev);
-      const nextFull = mergeScoped(prevFull, scopedNext, branchId);
-      saveLocalData(nextFull);
-      setCloudSyncing(true);
-      void syncCloudData(prevFull, nextFull)
-        .then(() => {
-          setCloudError("");
-          setCloudSyncing(false);
-        })
-        .catch((err) => {
-          setCloudError(friendlyCloudError(err));
-          setCloudSyncing(false);
-        });
-      return nextFull;
-    });
+    const prevFull = fullDataRef.current;
+    const branchId = scopeBranchOf(currentUserRef.current, viewBranchRef.current);
+    const scopedPrev = scopeData(prevFull, branchId, currentUserRef.current?.role);
+    const scopedNext = updater(scopedPrev);
+    const nextFull = mergeScoped(prevFull, scopedNext, branchId);
+    fullDataRef.current = nextFull;
+    setDataRaw(nextFull);
+    saveLocalData(nextFull);
+    setCloudSyncing(true);
+    void syncCloudData(prevFull, nextFull)
+      .then(() => {
+        setCloudError("");
+        setCloudSyncing(false);
+      })
+      .catch((err) => {
+        setCloudError(friendlyCloudError(err));
+        setCloudSyncing(false);
+      });
   }, []);
 
   const setData = useCallback((updater: (d: AppData) => AppData) => {
@@ -837,32 +872,41 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     incoming: AppData,
     extras?: { payment?: PaymentSettings; profile?: import("./types").StoreProfile }
   ) => {
-    setDataRaw((prevFull) => {
-      const nextFull = mergeBranchRestore(prevFull, incoming, branchId);
-      saveLocalData(nextFull);
-      setCloudSyncing(true);
-      void syncCloudData(prevFull, nextFull)
-        .then(() => {
-          setCloudError("");
-          setCloudSyncing(false);
-        })
-        .catch((err) => {
-          setCloudError(friendlyCloudError(err));
-          setCloudSyncing(false);
-        });
-      return nextFull;
-    });
+    const user = currentUserRef.current;
+    if (!user || (user.role !== "developer" && user.role !== "superadmin" && !(user.role === "admin" && user.branchId === branchId))) {
+      flashToast("Access Denied: Insufficient permissions to restore branch backup", "warn");
+      return;
+    }
+    const prevFull = fullDataRef.current;
+    const nextFull = mergeBranchRestore(prevFull, incoming, branchId);
+    fullDataRef.current = nextFull;
+    setDataRaw(nextFull);
+    saveLocalData(nextFull);
+    setCloudSyncing(true);
+    void syncCloudData(prevFull, nextFull)
+      .then(() => {
+        setCloudError("");
+        setCloudSyncing(false);
+      })
+      .catch((err) => {
+        setCloudError(friendlyCloudError(err));
+        setCloudSyncing(false);
+      });
     if (extras?.payment) {
       setBranchPayments((prev) => {
         const next = { ...prev, [branchId]: extras.payment as PaymentSettings };
-        setDoc(doc(db, COLLECTIONS.meta, "app"), { branchPayments: { [branchId]: extras.payment } }, { merge: true }).catch(() => {});
+        if (db) {
+          setDoc(doc(db, COLLECTIONS.meta, "app"), { branchPayments: { [branchId]: extras.payment } }, { merge: true }).catch(() => {});
+        }
         return next;
       });
     }
     if (extras?.profile) {
       setBranchProfiles((prev) => {
         const next = { ...prev, [branchId]: extras.profile as import("./types").StoreProfile };
-        setDoc(doc(db, COLLECTIONS.meta, "app"), { branchProfiles: { [branchId]: extras.profile } }, { merge: true }).catch(() => {});
+        if (db) {
+          setDoc(doc(db, COLLECTIONS.meta, "app"), { branchProfiles: { [branchId]: extras.profile } }, { merge: true }).catch(() => {});
+        }
         return next;
       });
     }
@@ -883,21 +927,89 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     applyUpdate((prev) => ({ ...prev, audit: [entry, ...pruneAudit(prev.audit)].slice(0, maxEntries) }));
   }, [applyUpdate, pruneAudit]);
 
-  const login = useCallback((username: string, password: string) => {
-    const allUsers = fullDataRef.current.users;
-    const user = allUsers.find((x) => x.username === username.trim());
-    if (!cloudReady && allUsers.length === 0) return { ok: false, message: "Connecting to cloud data. Please wait..." };
-    if (!user) return { ok: false, message: "User not found" };
-    if (!user.active) return { ok: false, message: "Account is deactivated. Contact admin." };
-    if (user.password !== password) return { ok: false, message: "Incorrect password" };
+  const login = useCallback(async (username: string, password: string): Promise<{ ok: boolean; message?: string }> => {
+    const cleanUser = username.trim().toLowerCase();
+    if (!cleanUser || !password) {
+      return { ok: false, message: "Username and password required" };
+    }
 
-    const safeSessionUser = sanitizeSessionUser(user);
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify(safeSessionUser));
-    setCurrentUser(safeSessionUser);
+    let authenticatedUser: User | null = null;
+    let availableBranches: Branch[] = fullDataRef.current.branches;
+    let backendHandled = false;
 
-    if (user.role !== "developer" && user.role !== "superadmin") {
-      const branch = user.branchId ? fullDataRef.current.branches.find((b) => b.id === user.branchId) : undefined;
+    // 1. Prefer server-verified authentication & signed session token
+    try {
+      const resp = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: cleanUser, password }),
+      });
+      if (resp.status === 401 || resp.status === 403) {
+        return { ok: false, message: "Invalid username or password" };
+      }
+      if (resp.ok) {
+        const json = await resp.json();
+        if (json?.success && json.user && json.sessionToken) {
+          backendHandled = true;
+          authenticatedUser = json.user as User;
+          setSessionAuthToken(String(json.sessionToken));
+        }
+      }
+    } catch {
+      // Fall back to Firestore/offline verification when API endpoint is unavailable (e.g., offline Electron bundle)
+    }
+
+    // 2. Direct Firestore / offline fallback verification (supports PBKDF2 hashes & auto-upgrades legacy plaintext)
+    if (!backendHandled) {
+      let candidateUsers = fullDataRef.current.users;
+      if (db && candidateUsers.length === 0) {
+        try {
+          const [uSnap, bSnap] = await Promise.all([
+            getDocs(collection(db, COLLECTIONS.users)),
+            getDocs(collection(db, COLLECTIONS.branches)),
+          ]);
+          candidateUsers = uSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as User);
+          availableBranches = bSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as Branch);
+        } catch {
+          return { ok: false, message: "Unable to verify credentials. Please check cloud connectivity." };
+        }
+      }
+      if (!cloudReady && candidateUsers.length === 0) {
+        return { ok: false, message: "Connecting to cloud data. Please wait..." };
+      }
+      const matched = candidateUsers.find((x) => String(x.username || "").trim().toLowerCase() === cleanUser);
+      if (!matched || !matched.active) {
+        return { ok: false, message: "Invalid username or password" };
+      }
+      const okPwd = await verifyPasswordClient(password, matched.password);
+      if (!okPwd) {
+        return { ok: false, message: "Invalid username or password" };
+      }
+      if (!isPasswordHashed(matched.password) && db) {
+        try {
+          const upgraded = await hashPasswordClient(password);
+          void setDoc(doc(db, COLLECTIONS.users, matched.id), { password: upgraded }, { merge: true }).catch(() => {});
+        } catch {}
+      }
+      authenticatedUser = matched;
+    }
+
+    if (!authenticatedUser) {
+      return { ok: false, message: "Invalid username or password" };
+    }
+
+    if (authenticatedUser.role !== "developer" && authenticatedUser.role !== "superadmin") {
+      if (db && availableBranches.length <= 1) {
+        try {
+          const bSnap = await getDocs(collection(db, COLLECTIONS.branches));
+          availableBranches = bSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as Branch);
+        } catch {}
+      }
+      const branch = authenticatedUser.branchId
+        ? availableBranches.find((b) => b.id === authenticatedUser!.branchId)
+        : undefined;
       if (!branch) {
+        setSessionAuthToken(null);
         sessionStorage.removeItem(SESSION_KEY);
         return { ok: false, message: "No branch is assigned to your account. Contact the Super Admin." };
       }
@@ -909,7 +1021,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       sessionStorage.removeItem(BRANCH_SESSION_KEY);
     }
 
-    log("LOGIN", `${user.role} logged in`);
+    const safeSessionUser = sanitizeSessionUser(authenticatedUser);
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify(safeSessionUser));
+    currentUserRef.current = safeSessionUser;
+    setCurrentUser(safeSessionUser);
+
+    log("LOGIN", `${authenticatedUser.role} logged in`);
     return { ok: true };
   }, [cloudReady, log]);
 
@@ -927,8 +1044,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }, ...prev.audit].slice(0, 1000),
       }));
     }
+    void fetch("/api/auth/logout", {
+      method: "POST",
+      headers: getSessionAuthHeaders(),
+    }).catch(() => {});
+    if (firebaseAuth) {
+      void signOut(firebaseAuth).catch(() => {});
+    }
+    setSessionAuthToken(null);
     sessionStorage.removeItem(SESSION_KEY);
     sessionStorage.removeItem(BRANCH_SESSION_KEY);
+    try {
+      localStorage.removeItem(DATA_KEY);
+      localStorage.removeItem("gp_staff_plan");
+      localStorage.removeItem("gp_custom_staff_limits");
+    } catch {}
+    slicesRef.current = {};
+    const cleared = seedData();
+    fullDataRef.current = cleared;
+    setDataRaw(cleared);
     setCurrentUser(null);
     setCurrentBranch(null);
     setViewBranchId(null);
@@ -936,7 +1070,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const clearAuditLog = useCallback(async () => {
     if (currentUserRef.current?.role !== "developer") {
-      flashToast("Access Denied: Only Developer can clear audit logs", "err");
+      flashToast("Access Denied: Only Developer can clear audit logs", "warn");
       return;
     }
     const now = new Date().toISOString();
@@ -951,10 +1085,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       await fetch("/api/audit/clear", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-user-role": currentUserRef.current?.role || "",
-        },
+        headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
       });
     } catch (err) {
       console.warn("[clearAuditLog backend error]", err);
@@ -964,7 +1095,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const purgeAllBusinessData = useCallback(async () => {
     if (currentUserRef.current?.role !== "developer") {
-      flashToast("Access Denied: Only Developer can purge system data", "err");
+      flashToast("Access Denied: Only Developer can purge system data", "warn");
       return;
     }
     const now = new Date().toISOString();
@@ -995,11 +1126,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       void fetch("/api/system/purge", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-user-role": currentUserRef.current?.role || "developer",
-        },
-        body: JSON.stringify({ role: currentUserRef.current?.role || "developer" }),
+        headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({}),
       });
     } catch (apiErr) {
       console.warn("[purgeAllBusinessData backend call warning]", apiErr);
@@ -1010,11 +1138,30 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const slicesRef = useRef<Partial<FirestoreSlices>>({});
 
   const createUser = useCallback(async (userData: Omit<User, "id" | "createdAt"> & { id?: string; createdAt?: string }): Promise<User> => {
+    const caller = currentUserRef.current;
+    if (!caller || (caller.role !== "developer" && caller.role !== "superadmin" && caller.role !== "admin")) {
+      throw new Error("Access Denied: Insufficient permissions to create user.");
+    }
+    if (caller.role !== "developer" && userData.role !== "staff") {
+      throw new Error("Access Denied: Admins and Super Admins can only add Staff members.");
+    }
+    const activeLimits = staffPlanLimits(staffPlanRef.current, customStaffPlanLimitsRef.current);
+    const quota = canCreateAccount(fullDataRef.current.users, userData.role, staffPlanRef.current, undefined, customStaffPlanLimitsRef.current);
+    if (!quota.ok) {
+      throw new Error(quota.message || "User quota reached");
+    }
+
     const id = userData.id || uid("u");
     const createdAt = userData.createdAt || new Date().toISOString();
+    const hashedPassword = userData.password && !isPasswordHashed(userData.password)
+      ? await hashPasswordClient(userData.password)
+      : userData.password;
+    const assignedBranchId = caller.role === "admin" ? caller.branchId : userData.branchId;
     const newUser: User = {
       ...userData,
       id,
+      branchId: assignedBranchId,
+      password: hashedPassword,
       createdAt,
     };
 
@@ -1022,13 +1169,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       slicesRef.current.users = [newUser, ...slicesRef.current.users.filter((u) => u.id !== id)];
     }
 
-    setDataRaw((prev) => {
-      const nextUsers = [newUser, ...prev.users.filter((u) => u.id !== id)];
-      const nextFull = { ...prev, users: nextUsers };
-      saveLocalData(nextFull);
-      fullDataRef.current = nextFull;
-      return nextFull;
-    });
+    const nextUsers = [newUser, ...fullDataRef.current.users.filter((u) => u.id !== id)];
+    const nextFull = { ...fullDataRef.current, users: nextUsers };
+    fullDataRef.current = nextFull;
+    setDataRaw(nextFull);
+    saveLocalData(nextFull);
 
     if (db) {
       try {
@@ -1039,16 +1184,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     try {
-      const activeLimits = staffPlanLimits(staffPlanRef.current, customStaffPlanLimitsRef.current);
       await fetch("/api/users", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-user-role": currentUserRef.current?.role || "",
-        },
+        headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
-          user: newUser,
-          callerRole: currentUserRef.current?.role || "",
+          user: { ...userData, id, branchId: assignedBranchId, createdAt },
           planLimits: activeLimits,
         }),
       });
@@ -1056,50 +1196,60 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       console.warn("[createUser backend error]", err);
     }
 
-    return newUser;
+    return sanitizeSessionUser(newUser);
   }, []);
 
   const updateUser = useCallback(async (id: string, patch: Partial<User>): Promise<User> => {
-    const isDev = currentUserRef.current?.role === "developer";
-    if (!isDev) {
-      const patchKeys = Object.keys(patch).filter((k) => k !== "id" && k !== "role");
-      const hasRestrictedField = patchKeys.some((k) => k !== "active");
-      if (hasRestrictedField) {
-        throw new Error("Access Denied: Only Developers can modify user credentials and profile details. Super Admins and Admins can only toggle active status.");
-      }
+    const caller = currentUserRef.current;
+    if (!caller || (caller.role !== "developer" && caller.role !== "superadmin" && caller.role !== "admin")) {
+      throw new Error("Access Denied: Insufficient permissions to update user.");
     }
-
+    const isDev = caller.role === "developer";
     const current = fullDataRef.current.users.find((u) => u.id === id);
     if (!current) throw new Error("User not found");
 
-    let role = patch.role || current.role;
-    if (current.username === "curatech" || current.username === "guru" || current.role === "developer") {
-      role = "developer";
+    if (!isDev) {
+      if (current.role === "developer" || current.role === "superadmin" || current.username === "curatech" || current.username === "guru") {
+        throw new Error("Access Denied: Only Developer can modify Developer or Super Admin accounts.");
+      }
+      if (caller.role === "admin" && current.branchId !== caller.branchId) {
+        throw new Error("Access Denied: Admins can only manage users in their own branch.");
+      }
+      const patchKeys = Object.keys(patch).filter((k) => k !== "id");
+      const hasRestrictedField = patchKeys.some((k) => k !== "active");
+      if (hasRestrictedField) {
+        throw new Error("Access Denied: Only Developers can modify user credentials, roles, and profile details. Super Admins and Admins can only toggle active status.");
+      }
     }
+
+    const role = isDev && patch.role ? patch.role : current.role;
+    const nextPassword = patch.password && !isPasswordHashed(patch.password)
+      ? await hashPasswordClient(patch.password)
+      : (patch.password ?? current.password);
 
     const updatedUser: User = {
       ...current,
-      ...patch,
+      ...(isDev ? patch : { active: patch.active ?? current.active }),
       id,
       role,
+      password: nextPassword,
     };
 
     if (slicesRef.current.users) {
       slicesRef.current.users = slicesRef.current.users.map((u) => (u.id === id ? updatedUser : u));
     }
 
-    setDataRaw((prev) => {
-      const nextUsers = prev.users.map((u) => (u.id === id ? updatedUser : u));
-      const nextFull = { ...prev, users: nextUsers };
-      saveLocalData(nextFull);
-      fullDataRef.current = nextFull;
-      return nextFull;
-    });
+    const nextUsers = fullDataRef.current.users.map((u) => (u.id === id ? updatedUser : u));
+    const nextFull = { ...fullDataRef.current, users: nextUsers };
+    fullDataRef.current = nextFull;
+    setDataRaw(nextFull);
+    saveLocalData(nextFull);
 
     if (currentUserRef.current?.id === id) {
-      setCurrentUser(updatedUser);
+      const safeUpdated = sanitizeSessionUser(updatedUser);
+      setCurrentUser(safeUpdated);
       try {
-        sessionStorage.setItem(SESSION_KEY, JSON.stringify(updatedUser));
+        sessionStorage.setItem(SESSION_KEY, JSON.stringify(safeUpdated));
       } catch {}
     }
 
@@ -1114,17 +1264,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       await fetch(`/api/users/${id}`, {
         method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          "x-user-role": currentUserRef.current?.role || "",
-        },
-        body: JSON.stringify({ patch, role: currentUserRef.current?.role }),
+        headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ patch }),
       });
     } catch (err) {
       console.warn("[updateUser backend error]", err);
     }
 
-    return updatedUser;
+    return sanitizeSessionUser(updatedUser);
   }, []);
 
   const deleteUser = useCallback(async (id: string): Promise<boolean> => {
@@ -1147,13 +1294,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       slicesRef.current.users = slicesRef.current.users.filter((u) => u.id !== id);
     }
 
-    setDataRaw((prev) => {
-      const nextUsers = prev.users.filter((u) => u.id !== id);
-      const nextFull = { ...prev, users: nextUsers };
-      saveLocalData(nextFull);
-      fullDataRef.current = nextFull;
-      return nextFull;
-    });
+    const nextUsers = fullDataRef.current.users.filter((u) => u.id !== id);
+    const nextFull = { ...fullDataRef.current, users: nextUsers };
+    fullDataRef.current = nextFull;
+    setDataRaw(nextFull);
+    saveLocalData(nextFull);
 
     if (db) {
       try {
@@ -1166,10 +1311,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       await fetch(`/api/users/${id}`, {
         method: "DELETE",
-        headers: {
-          "Content-Type": "application/json",
-          "x-user-role": currentUserRef.current?.role || "",
-        },
+        headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
       });
     } catch (err) {
       console.warn("[deleteUser backend error]", err);
@@ -1178,53 +1320,27 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return true;
   }, []);
 
+  const countersRef = useRef<AppData["counters"] | null>(null);
+  const cutoffsRef = useRef<CloudCutoffs>({});
+
+  // Effect 1: Subscribe ONLY to public app metadata (cloudReady & feature flags) before login.
   useEffect(() => {
     let disposed = false;
     if (!db) {
       setCloudError("Database connection not initialized. Please verify your Firebase credentials.");
       return;
     }
-    const localSeed = initialData();
-    const slices = slicesRef.current;
-    let counters: AppData["counters"] | null = null;
-    let cutoffs: CloudCutoffs = {};
-    let metaReady = false;
-    const loaded = new Set<string>();
-
-    const tryCompose = () => {
-      if (disposed) return;
-      if (!metaReady) return;
-      if (ENTITY_KEYS.some((key) => !loaded.has(key))) return;
-      const next = normalizeCloudData(slices, counters, cutoffs);
-      setDataRaw(next);
-      saveLocalData(next);
-      fullDataRef.current = next;
-      setCloudReady(true);
-      setCloudError("");
-    };
-
-    const unsubscribers = ENTITY_KEYS.map((key) =>
-      onSnapshot(
-        collection(db, COLLECTIONS[key]),
-        (snapshot) => {
-          slices[key] = snapshot.docs.map((snap) => ({ id: snap.id, ...snap.data() })) as AppData[typeof key];
-          loaded.add(key);
-          tryCompose();
-        },
-        (err) => {
-          setCloudError(friendlyCloudError(err));
-          setCloudReady(false);
-        }
-      )
-    );
 
     const unsubMeta = onSnapshot(
       doc(db, COLLECTIONS.meta, "app"),
       (snapshot) => {
-        counters = snapshot.exists() ? ((snapshot.data().counters as AppData["counters"]) || { invoice: 1000, grn: 500 }) : null;
+        if (disposed) return;
+        countersRef.current = snapshot.exists()
+          ? ((snapshot.data().counters as AppData["counters"]) || { invoice: 1000, grn: 500 })
+          : { invoice: 1000, grn: 500 };
         if (snapshot.exists()) {
           const mdata = snapshot.data();
-          cutoffs = {
+          cutoffsRef.current = {
             auditClearedAt: (mdata?.auditClearedAt as string) || null,
             invoicesClearedAt: (mdata?.invoicesClearedAt as string) || null,
             medicinesClearedAt: (mdata?.medicinesClearedAt as string) || null,
@@ -1234,16 +1350,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           const ff = snapshot.data().featureFlags as Partial<FeatureFlags> | undefined;
           if (ff) setFlags({ ...DEFAULT_FEATURE_FLAGS, ...ff });
           if (snapshot.data().staffPlan !== undefined) {
-            const cloudPlan = snapshot.data().staffPlan;
             const nextPlan: StaffPlanTier = 5;
             setStaffPlanState(nextPlan);
             try {
               localStorage.setItem("gp_staff_plan", "5");
             } catch {}
-            // Migrate legacy cloud plan (1..4) to 5 (Fully Customizable)
-            if (cloudPlan !== 5 && db) {
-              setDoc(doc(db, COLLECTIONS.meta, "app"), { staffPlan: 5 }, { merge: true }).catch(() => {});
-            }
             const customLim = snapshot.data().customStaffPlanLimits as StaffPlanLimits | undefined;
             if (customLim) {
               setCustomStaffPlanLimitsState(customLim);
@@ -1261,39 +1372,75 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setBranchPayments(bp);
           const prof = (snapshot.data().branchProfiles as Record<string, import("./types").StoreProfile> | undefined) || {};
           setBranchProfiles(prof);
-          // One-time migration: fold legacy global payment into the main branch
-          if (pay && Object.keys(pay).length > 0 && Object.keys(bp).length === 0 && !migratedRef.current) {
-            migratedRef.current = true;
-            setDoc(doc(db, COLLECTIONS.meta, "app"), { branchPayments: { br_main: pay }, payment: deleteField() }, { merge: true }).catch(() => {});
-          }
         }
-        metaReady = snapshot.exists();
-        tryCompose();
+        setCloudReady(true);
+        setCloudError("");
       },
       (err) => {
+        if (disposed) return;
         setCloudError(friendlyCloudError(err));
         setCloudReady(false);
       }
     );
 
-    void seedCloudIfEmpty(localSeed).catch((err) => {
-      setCloudError(friendlyCloudError(err));
-      setCloudReady(false);
+    void seedCloudIfEmpty(fullDataRef.current).catch((err) => {
+      if (!disposed) {
+        setCloudError(friendlyCloudError(err));
+        setCloudReady(false);
+      }
     });
 
     return () => {
       disposed = true;
-      unsubscribers.forEach((unsub) => unsub());
       unsubMeta();
     };
   }, []);
 
+  // Effect 2: Subscribe to operational collections ONLY when authenticated.
+  useEffect(() => {
+    if (!db || !currentUser?.id) return;
+    let disposed = false;
+    const slices = slicesRef.current;
+    const loaded = new Set<string>();
+
+    const tryCompose = () => {
+      if (disposed) return;
+      if (ENTITY_KEYS.some((key) => !loaded.has(key))) return;
+      const next = normalizeCloudData(slices, countersRef.current, cutoffsRef.current);
+      setDataRaw(next);
+      saveLocalData(next);
+      fullDataRef.current = next;
+      setCloudReady(true);
+      setCloudError("");
+    };
+
+    const unsubscribers = ENTITY_KEYS.map((key) =>
+      onSnapshot(
+        collection(db!, COLLECTIONS[key]),
+        (snapshot) => {
+          slices[key] = snapshot.docs.map((snap) => ({ id: snap.id, ...snap.data() })) as AppData[typeof key];
+          loaded.add(key);
+          tryCompose();
+        },
+        (err) => {
+          setCloudError(friendlyCloudError(err));
+          setCloudReady(false);
+        }
+      )
+    );
+
+    return () => {
+      disposed = true;
+      unsubscribers.forEach((unsub) => unsub());
+    };
+  }, [currentUser?.id]);
+
   useEffect(() => {
     if (!currentUser) return;
+    if (!slicesRef.current.users) return;
     const latestUser = fullData.users.find((u) => u.id === currentUser.id || u.username === currentUser.username);
-    if (!latestUser) return;
-
-    if (!latestUser.active) {
+    if (!latestUser || !latestUser.active) {
+      setSessionAuthToken(null);
       sessionStorage.removeItem(SESSION_KEY);
       sessionStorage.removeItem(BRANCH_SESSION_KEY);
       setCurrentUser(null);
@@ -1310,7 +1457,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (latestUser.role !== "developer" && latestUser.role !== "superadmin") {
       const branch = latestUser.branchId ? fullData.branches.find((b) => b.id === latestUser.branchId) : undefined;
       if (!branch) {
-        // Branch was removed or unassigned — force re-login
+        setSessionAuthToken(null);
         sessionStorage.removeItem(SESSION_KEY);
         sessionStorage.removeItem(BRANCH_SESSION_KEY);
         setCurrentUser(null);

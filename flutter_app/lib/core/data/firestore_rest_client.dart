@@ -22,16 +22,31 @@ class FirestoreRestClient {
 
   final FirebaseOptionsConfig config;
   final http.Client _http;
+  String? _bearerToken;
+
+  void setBearerToken(String? token) {
+    final clean = token?.trim() ?? '';
+    _bearerToken = clean.isEmpty ? null : clean;
+  }
+
+  static void _assertSafeSegment(String segment, String label) {
+    if (segment.isEmpty || segment.contains('/') || segment.contains('..')) {
+      throw FirestoreRestException('Invalid Firestore $label identifier');
+    }
+  }
 
   String get _baseRoot =>
       'https://firestore.googleapis.com/v1/projects/${config.projectId}/databases/(default)/documents';
 
-  Map<String, String> get _headers => const {
+  Map<String, String> get _headers => {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
+        if (_bearerToken != null) 'Authorization': 'Bearer $_bearerToken',
       };
 
   Uri _docUri(String collection, String docId, [Map<String, String>? extraQuery]) {
+    _assertSafeSegment(collection, 'collection');
+    _assertSafeSegment(docId, 'document');
     final query = <String, String>{
       if (config.apiKey.isNotEmpty) 'key': config.apiKey,
       ...?extraQuery,
@@ -40,6 +55,7 @@ class FirestoreRestClient {
   }
 
   Uri _collectionUri(String collection, [Map<String, String>? extraQuery]) {
+    _assertSafeSegment(collection, 'collection');
     final query = <String, String>{
       if (config.apiKey.isNotEmpty) 'key': config.apiKey,
       ...?extraQuery,
@@ -263,12 +279,15 @@ class FirestoreRestClient {
       if (parsed is Map<String, dynamic>) {
         final err = parsed['error'];
         if (err is Map<String, dynamic> && err['message'] is String) {
-          return err['message'] as String;
+          final msg = (err['message'] as String).replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+          if (msg.isNotEmpty) {
+            return msg.length > 160 ? msg.substring(0, 160) : msg;
+          }
         }
       }
     } catch (_) {
-      // Fall back to raw response summary
+      // Ignore malformed error body
     }
-    return body.isNotEmpty ? body : 'Firestore request failed';
+    return 'Firestore request failed';
   }
 }

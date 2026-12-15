@@ -7,7 +7,7 @@
 export function isDeveloperRole(role) {
   if (!role) return false;
   const normalized = String(role).trim().toLowerCase();
-  return normalized === "developer" || normalized === "superadmin";
+  return normalized === "developer";
 }
 
 export function totalItemGst(it) {
@@ -111,16 +111,26 @@ export function updateApprovedGrn(grnId, patchData, grns = [], medicines = [], u
 
   // Validate line items
   for (const it of updatedItems) {
-    if (!it.name || !it.batch || Number(it.qty) <= 0) {
+    const qty = Number(it?.qty);
+    if (!it?.name || !it?.batch || !Number.isFinite(qty) || qty <= 0) {
       throw new Error("Each line item must have a valid name, batch, and quantity greater than 0.");
     }
   }
 
+  const allowedUpdates = {
+    ...(patchData.date !== undefined ? { date: String(patchData.date).trim() } : {}),
+    ...(patchData.supplierName !== undefined ? { supplierName: String(patchData.supplierName).trim() } : {}),
+    ...(patchData.invoiceNumber !== undefined ? { invoiceNumber: String(patchData.invoiceNumber).trim() } : {}),
+    ...(patchData.agencyDiscountPct !== undefined ? { agencyDiscountPct: Math.max(0, Math.min(100, Number(patchData.agencyDiscountPct) || 0)) } : {}),
+    ...(patchData.specialDiscount !== undefined ? { specialDiscount: Math.max(0, Number(patchData.specialDiscount) || 0) } : {}),
+    ...(patchData.notes !== undefined ? { notes: String(patchData.notes).trim() } : {}),
+  };
+
   const mergedGrn = {
     ...currentGrn,
-    ...patchData,
-    supplierName: (patchData.supplierName || currentGrn.supplierName || "").trim(),
-    invoiceNumber: (patchData.invoiceNumber || currentGrn.invoiceNumber || "").trim(),
+    ...allowedUpdates,
+    supplierName: (allowedUpdates.supplierName ?? currentGrn.supplierName ?? "").trim(),
+    invoiceNumber: (allowedUpdates.invoiceNumber ?? currentGrn.invoiceNumber ?? "").trim(),
     items: updatedItems,
   };
 
@@ -151,6 +161,7 @@ export function updateApprovedGrn(grnId, patchData, grns = [], medicines = [], u
       newQtyMap.set(key, (newQtyMap.get(key) || 0) + totalUnits);
     });
 
+    const targetBranch = currentGrn.branchId || "";
     const allKeys = new Set([...oldQtyMap.keys(), ...newQtyMap.keys()]);
     allKeys.forEach((key) => {
       const [name, batch] = key.split(":::");
@@ -159,7 +170,10 @@ export function updateApprovedGrn(grnId, patchData, grns = [], medicines = [], u
       const delta = newUnits - oldUnits;
 
       const medIdx = updatedMedicines.findIndex(
-        (m) => (m.name || "").trim().toLowerCase() === name && (m.batch || "").trim() === batch
+        (m) =>
+          (m.name || "").trim().toLowerCase() === name &&
+          (m.batch || "").trim() === batch &&
+          (!targetBranch || !m.branchId || m.branchId === targetBranch)
       );
 
       if (medIdx >= 0) {
@@ -198,13 +212,15 @@ export function deleteApprovedGrn(grnId, grns = [], medicines = [], userRole, re
   let updatedMedicines = [...medicines];
 
   if (reverseStock && Array.isArray(targetGrn.items)) {
+    const targetBranch = targetGrn.branchId || "";
     targetGrn.items.forEach((it) => {
       const tps = Number(it.tabsPerStrip) || 1;
       const unitsAdded = (Number(it.qty) || 0) + (Number(it.freeStrips) || 0) * tps;
       const medIdx = updatedMedicines.findIndex(
         (m) =>
           (m.name || "").trim().toLowerCase() === (it.name || "").trim().toLowerCase() &&
-          (m.batch || "").trim() === (it.batch || "").trim()
+          (m.batch || "").trim() === (it.batch || "").trim() &&
+          (!targetBranch || !m.branchId || m.branchId === targetBranch)
       );
 
       if (medIdx >= 0) {

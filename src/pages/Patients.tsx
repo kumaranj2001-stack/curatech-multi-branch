@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { useStore, uid } from "../store/store";
 import { Card, CardBody, Input, Label, Button, Th, Td, Modal, EmptyState, Badge } from "../components/ui";
 import { fmtCurrency, fmtDate } from "../utils/helpers";
-import { sanitizeText, sanitizePhone, isPlausiblePhone } from "../utils/security";
+import { sanitizeText, sanitizePhone, isPlausiblePhone, sanitizeSafeUrl, sanitizeFilename } from "../utils/security";
 import type { Patient } from "../store/types";
 
 const Patients: React.FC = () => {
@@ -62,23 +62,27 @@ const Patients: React.FC = () => {
     const f = e.target.files?.[0];
     if (!f) return;
     try {
+      if (f.type === "image/svg+xml") {
+        alert("SVG images are not allowed for prescriptions. Please upload a PNG, JPG, WebP, or PDF.");
+        return;
+      }
       if (f.type.startsWith("image/")) {
         const compressed = await compressImage(f);
         if (compressed.length > 900 * 1024) {
           alert("Image is still too large after compression. Please use a smaller photo.");
           return;
         }
-        setForm({ ...form, prescriptionUrl: compressed, prescriptionName: f.name });
+        setForm({ ...form, prescriptionUrl: compressed, prescriptionName: sanitizeText(f.name, 80) });
       } else if (f.type === "application/pdf") {
         if (f.size > 500 * 1024) {
           alert("PDF too large for cloud sync. Max 500KB — please upload a smaller PDF or a photo instead.");
           return;
         }
         const r = new FileReader();
-        r.onload = () => setForm({ ...form, prescriptionUrl: r.result as string, prescriptionName: sanitizeText(f.name, 80) });
+        r.onload = () => setForm({ ...form, prescriptionUrl: String(r.result || ""), prescriptionName: sanitizeText(f.name, 80) });
         r.readAsDataURL(f);
       } else {
-        alert("Only images or PDF files are supported.");
+        alert("Only PNG, JPG, WebP, or PDF files are supported.");
       }
     } catch (err) {
       alert(err instanceof Error ? err.message : "Could not read the file.");
@@ -98,7 +102,8 @@ const Patients: React.FC = () => {
       alert("Enter a valid phone number (at least 7 digits)");
       return;
     }
-    const clean = { ...form, name, phone, prescriptionName: sanitizeText(form.prescriptionName, 80) };
+    const safeRxUrl = form.prescriptionUrl ? sanitizeSafeUrl(form.prescriptionUrl) : undefined;
+    const clean = { ...form, name, phone, prescriptionUrl: safeRxUrl || undefined, prescriptionName: sanitizeText(form.prescriptionName, 80) };
     if (edit) {
       setData((d) => ({ ...d, patients: d.patients.map((p) => (p.id === edit.id ? { ...p, ...clean } : p)) }));
       log("PATIENT_UPDATE", name);
@@ -164,11 +169,11 @@ const Patients: React.FC = () => {
           <div><Label>Name *</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
           <div><Label>Phone *</Label><Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></div>
           <div><Label>Address</Label><Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></div>
-          {edit && flags.prescriptionUpload && (
+          {flags.prescriptionUpload && (
             <div>
-              <Label>Prescription Upload (optional, required for narcotics)</Label>
-              <input type="file" accept="image/*,.pdf" onChange={handleFile} className="text-sm" />
-              {form.prescriptionName && <div className="text-xs text-emerald-600 mt-1">✓ {form.prescriptionName}</div>}
+              <Label htmlFor="patient-rx-upload">Prescription Upload (optional, required for narcotics)</Label>
+              <input id="patient-rx-upload" type="file" accept="image/png,image/jpeg,image/webp,.pdf" onChange={handleFile} className="text-sm" />
+              {form.prescriptionName && <div className="text-xs text-emerald-700 dark:text-emerald-400 mt-1">✓ {form.prescriptionName}</div>}
             </div>
           )}
           <div className="flex justify-end gap-2 pt-3">
@@ -185,33 +190,39 @@ const Patients: React.FC = () => {
               <div><span className="text-slate-500">Phone:</span> {view.phone}</div>
               <div><span className="text-slate-500">Address:</span> {view.address || "—"}</div>
             </div>
-            {view.prescriptionUrl && (
+            {view.prescriptionUrl && (() => {
+              const safeRx = sanitizeSafeUrl(view.prescriptionUrl);
+              if (!safeRx) return null;
+              return (
               <div>
                 <Label>Prescription</Label>
-                {view.prescriptionUrl.startsWith("data:image") ? (
-                  <img src={view.prescriptionUrl} alt="Rx" className="max-h-60 rounded border cursor-pointer hover:opacity-90 transition" onClick={() => {
-                    const w = window.open("", "_blank", "noopener,noreferrer");
-                    if (w) {
-                      w.document.title = "Prescription Preview";
-                      const img = w.document.createElement("img");
-                      img.src = view.prescriptionUrl || "";
-                      img.style.maxWidth = "100%";
-                      img.style.height = "auto";
-                      w.document.body.appendChild(img);
-                    }
-                  }} />
-                ) : view.prescriptionUrl.startsWith("data:application/pdf") ? (
+                {safeRx.startsWith("data:image/") ? (
+                  <img
+                    src={safeRx}
+                    alt="Prescription"
+                    className="max-h-60 rounded border cursor-pointer hover:opacity-90 transition"
+                    onClick={() => {
+                      fetch(safeRx)
+                        .then((r) => r.blob())
+                        .then((blob) => {
+                          const objUrl = URL.createObjectURL(blob);
+                          window.open(objUrl, "_blank", "noopener,noreferrer");
+                          window.setTimeout(() => URL.revokeObjectURL(objUrl), 60000);
+                        })
+                        .catch(() => {});
+                    }}
+                  />
+                ) : safeRx.startsWith("data:application/pdf") ? (
                   <div className="space-y-2">
-                    <embed src={view.prescriptionUrl} type="application/pdf" className="w-full h-96 rounded border" />
+                    <embed src={safeRx} type="application/pdf" className="w-full h-96 rounded border" />
                     <div>
                       <button
+                        type="button"
                         onClick={() => {
-                          const rxUrl = view.prescriptionUrl;
-                          const rxName = view.prescriptionName || "prescription.pdf";
-                          if (!rxUrl) return;
-                          fetch(rxUrl)
-                            .then(res => res.blob())
-                            .then(blob => {
+                          const rxName = sanitizeFilename(view.prescriptionName, "prescription.pdf");
+                          fetch(safeRx)
+                            .then((res) => res.blob())
+                            .then((blob) => {
                               const url = URL.createObjectURL(blob);
                               const link = document.createElement("a");
                               link.href = url;
@@ -219,23 +230,22 @@ const Patients: React.FC = () => {
                               document.body.appendChild(link);
                               link.click();
                               document.body.removeChild(link);
-                              URL.revokeObjectURL(url);
+                              window.setTimeout(() => URL.revokeObjectURL(url), 4000);
                             })
-                            .catch(() => {
-                              window.open(rxUrl, "_blank", "noopener,noreferrer");
-                            });
+                            .catch(() => {});
                         }}
-                        className="text-sky-600 underline text-sm hover:text-sky-800"
+                        className="text-sky-700 dark:text-sky-400 underline text-sm hover:text-sky-900"
                       >
                         📎 Download {view.prescriptionName}
                       </button>
                     </div>
                   </div>
                 ) : (
-                  <a href={view.prescriptionUrl} download={view.prescriptionName} className="text-sky-600 underline text-sm">📎 Download {view.prescriptionName}</a>
+                  <a href={safeRx} target="_blank" rel="noopener noreferrer" download={sanitizeFilename(view.prescriptionName, "prescription")} className="text-sky-700 dark:text-sky-400 underline text-sm">📎 Download {view.prescriptionName}</a>
                 )}
               </div>
-            )}
+              );
+            })()}
             <div>
               <div className="text-sm font-semibold mb-2">Purchase History</div>
               {history(view.id).length === 0 && <EmptyState message="No purchases yet" />}

@@ -1,4 +1,9 @@
 import * as XLSX from "xlsx";
+import { sanitizeText } from "./security";
+
+const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
+const MAX_IMPORT_ROWS = 2000;
+const MAX_PDF_PAGES = 30;
 
 /* ── shared shape ─────────────────────────────────────────────────────── */
 export interface ImportedLine {
@@ -107,9 +112,13 @@ function assignNumbers(line: ImportedLine, vals: number[]) {
 
 /* ── Excel / CSV ──────────────────────────────────────────────────────── */
 export async function parseExcelFile(file: File): Promise<ParsedImport> {
+  if (file.size > MAX_IMPORT_BYTES) {
+    throw new Error("Spreadsheet file exceeds the 20 MB size limit.");
+  }
   const buf = await file.arrayBuffer();
-  const wb = XLSX.read(buf, { cellDates: true });
+  const wb = XLSX.read(buf, { cellDates: true, sheetRows: MAX_IMPORT_ROWS });
   const sheet = wb.Sheets[wb.SheetNames[0]];
+  if (!sheet) throw new Error("Spreadsheet contains no readable worksheets.");
   const raw: unknown[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" });
 
   // locate header row: first row with 2+ recognizable columns (or 1 name-ish)
@@ -260,6 +269,9 @@ export async function parseExcelFile(file: File): Promise<ParsedImport> {
       meta.items.push(line);
     }
   }
+  meta.supplier = meta.supplier ? sanitizeText(meta.supplier, 120) : undefined;
+  meta.invoiceNumber = meta.invoiceNumber ? sanitizeText(meta.invoiceNumber, 60) : undefined;
+  meta.items = meta.items.map((it) => ({ ...it, name: sanitizeText(it.name, 120), batch: sanitizeText(it.batch, 50) }));
   return meta;
 }
 
@@ -286,6 +298,9 @@ async function loadPdfJs() {
 }
 
 export async function parsePdfFile(file: File): Promise<ParsedImport> {
+  if (file.size > MAX_IMPORT_BYTES) {
+    throw new Error("PDF file exceeds the 20 MB size limit.");
+  }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let pdfjs: any;
   try {
@@ -303,7 +318,8 @@ export async function parsePdfFile(file: File): Promise<ParsedImport> {
   }
 
   const lines: string[] = [];
-  for (let p = 1; p <= doc.numPages; p++) {
+  const totalPages = Math.min(Number(doc.numPages) || 0, MAX_PDF_PAGES);
+  for (let p = 1; p <= totalPages; p++) {
     const page = await doc.getPage(p);
     const content = await page.getTextContent();
     const rows = new Map<number, string[]>();
@@ -357,24 +373,22 @@ export async function parsePdfFile(file: File): Promise<ParsedImport> {
     for (const t of rest) {
       const n = cleanMoney(t);
       if (Number.isFinite(n) && n > 0) vals.push(n);
-      else {
-        const d = toDateStr(t);
-        if (d && !meta.items.length) { /* ignore */ }
-      }
     }
     if (vals.length === 0) continue;
 
     const item = blank();
-    item.name = name;
+    item.name = sanitizeText(name, 120);
     assignNumbers(item, vals);
     const exp = line.match(/(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})/);
     if (exp) item.expiry = toDateStr(exp[1]);
     const gst = line.match(/(\d{1,2})\s*%/);
     if (gst) item.taxPct = Number(gst[1]);
     const batch = line.match(/\b([A-Z]{1,3}\d[A-Z0-9-]{1,})\b/);
-    if (batch && batch[1] !== name) item.batch = batch[1];
+    if (batch && batch[1] !== name) item.batch = sanitizeText(batch[1], 50);
     meta.items.push(item);
   }
+  meta.supplier = meta.supplier ? sanitizeText(meta.supplier, 120) : undefined;
+  meta.invoiceNumber = meta.invoiceNumber ? sanitizeText(meta.invoiceNumber, 60) : undefined;
   return meta;
 }
 

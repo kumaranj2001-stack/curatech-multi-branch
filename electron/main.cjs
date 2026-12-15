@@ -1,10 +1,33 @@
 const { app, BrowserWindow, Tray, Menu, nativeImage, shell, dialog, screen } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
+const { fileURLToPath } = require("node:url");
 const appConfig = require("./config.json");
 
 const APP_TITLE = "CuraTech Pharmacy Management System";
-const REMOTE_URL = (process.env.CURATECH_APP_URL || appConfig.vercelUrl || "https://curatech-multi-branch.vercel.app").replace(/\/+$/, "");
+const RAW_REMOTE_URL = (process.env.CURATECH_APP_URL || appConfig.vercelUrl || "https://curatech-multi-branch.vercel.app").replace(/\/+$/, "");
+const REMOTE_URL = (() => {
+  try {
+    const u = new URL(RAW_REMOTE_URL);
+    if (u.protocol === "https:") return u.toString().replace(/\/+$/, "");
+  } catch {
+    // Fallback to hardcoded HTTPS portal
+  }
+  return "https://curatech-multi-branch.vercel.app";
+})();
+const DEV_URL = (() => {
+  const raw = process.env.ELECTRON_DEV_URL;
+  if (!raw) return "";
+  try {
+    const u = new URL(raw);
+    if (u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1")) {
+      return u.toString();
+    }
+  } catch {
+    // Ignore untrusted or malformed dev URL
+  }
+  return "";
+})();
 
 function resolveAsset(...segments) {
   const appBase = app.isPackaged ? app.getAppPath() : path.join(__dirname, "..");
@@ -22,8 +45,8 @@ let isQuitting = false;
 let usingOfflineFallback = false;
 let loadWatchdogTimer = null;
 
-// Prevent Linux SUID/GPU initialization crash when installed outside privileged root paths
-if (process.platform === "linux" && !process.env.ELECTRON_ENABLE_SANDBOX) {
+// Keep Chromium sandbox enabled unless explicitly opted out for legacy Linux hosts
+if (process.platform === "linux" && process.env.ELECTRON_DISABLE_SANDBOX === "1") {
   app.commandLine.appendSwitch("no-sandbox");
 }
 
@@ -105,10 +128,9 @@ async function loadPrimaryOrFallback(win, forceLocal = false) {
   clearWatchdog();
   if (!win || win.isDestroyed()) return;
 
-  const isDev = Boolean(process.env.ELECTRON_DEV_URL);
-  if (isDev) {
+  if (DEV_URL) {
     usingOfflineFallback = false;
-    win.loadURL(process.env.ELECTRON_DEV_URL);
+    win.loadURL(DEV_URL);
     return;
   }
 
@@ -141,14 +163,25 @@ async function loadPrimaryOrFallback(win, forceLocal = false) {
 function isAllowedInternalUrl(targetUrl) {
   try {
     const u = new URL(targetUrl);
-    if (u.protocol === "file:" || u.protocol === "blob:" || u.protocol === "data:") return true;
-    const remoteHost = new URL(REMOTE_URL).host;
-    if (u.host === remoteHost || u.host.endsWith(".vercel.app") || u.host.endsWith(".firebaseapp.com")) return true;
-    if (process.env.ELECTRON_DEV_URL && u.host === new URL(process.env.ELECTRON_DEV_URL).host) return true;
+    if (u.protocol === "file:") {
+      return path.resolve(fileURLToPath(u)) === path.resolve(LOCAL_DIST_HTML);
+    }
+    const remote = new URL(REMOTE_URL);
+    if (u.origin === remote.origin && u.protocol === "https:") return true;
+    if (DEV_URL && u.origin === new URL(DEV_URL).origin) return true;
   } catch {
     return false;
   }
   return false;
+}
+
+function isAllowedExternalUrl(targetUrl) {
+  try {
+    const u = new URL(targetUrl);
+    return u.protocol === "https:" || u.protocol === "http:";
+  } catch {
+    return false;
+  }
 }
 
 function setupApplicationMenu() {
@@ -254,6 +287,11 @@ function createWindow() {
   // Safety reveal guarantee so slow networks never leave the desktop process invisible
   setTimeout(revealWindow, 2500);
 
+  // Deny browser device/media/location permission prompts inside wrapper shell
+  mainWindow.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => {
+    callback(false);
+  });
+
   // Intercept HTTP >= 400 (e.g., 404 DEPLOYMENT_NOT_FOUND) on main frame so remote 404 never displays
   mainWindow.webContents.session.webRequest.onCompleted(
     { urls: ["http://*/*", "https://*/*"] },
@@ -305,14 +343,18 @@ function createWindow() {
     if (isAllowedInternalUrl(url)) {
       return { action: "allow" };
     }
-    shell.openExternal(url);
+    if (isAllowedExternalUrl(url)) {
+      shell.openExternal(url);
+    }
     return { action: "deny" };
   });
 
   mainWindow.webContents.on("will-navigate", (event, url) => {
     if (!isAllowedInternalUrl(url)) {
       event.preventDefault();
-      shell.openExternal(url);
+      if (isAllowedExternalUrl(url)) {
+        shell.openExternal(url);
+      }
     }
   });
 
@@ -375,7 +417,9 @@ function createTray() {
     {
       label: "Open Web Portal in Browser",
       click: () => {
-        shell.openExternal(REMOTE_URL);
+        if (isAllowedExternalUrl(REMOTE_URL)) {
+          shell.openExternal(REMOTE_URL);
+        }
       },
     },
     { type: "separator" },

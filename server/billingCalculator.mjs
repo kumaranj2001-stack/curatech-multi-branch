@@ -21,12 +21,18 @@ export function calculateBillingTotals(itemsOrOptions = [], discountTypeArg = "p
 
   let subtotal = 0;
   const processedItems = items.map((it) => {
-    const unitPrice = Math.max(0, Number(it.price ?? it.mrp) || 0);
-    const qty = Math.max(0, Number(it.qty) || 0);
+    const rawPrice = Number(it.price ?? it.mrp);
+    const rawQty = Number(it.qty);
+    const unitPrice = Number.isFinite(rawPrice) ? Math.max(0, rawPrice) : 0;
+    const qty = Number.isFinite(rawQty) ? Math.max(0, rawQty) : 0;
     const lineTotal = round2(unitPrice * qty);
     subtotal += lineTotal;
     return {
-      ...it,
+      medicineId: it.medicineId,
+      name: it.name,
+      batch: it.batch,
+      expiry: it.expiry,
+      gst: it.gst,
       price: unitPrice,
       qty,
       lineTotal,
@@ -35,10 +41,12 @@ export function calculateBillingTotals(itemsOrOptions = [], discountTypeArg = "p
 
   subtotal = round2(subtotal);
 
-  const safeDiscountVal = Math.max(0, Number(discountValue) || 0);
+  const rawDiscVal = Number(discountValue);
+  const safeDiscountVal = Number.isFinite(rawDiscVal) ? Math.max(0, rawDiscVal) : 0;
   let discount = 0;
   if (discountType === "percent") {
-    discount = round2((subtotal * safeDiscountVal) / 100);
+    const cappedPct = Math.min(100, safeDiscountVal);
+    discount = round2((subtotal * cappedPct) / 100);
   } else {
     discount = round2(Math.min(subtotal, safeDiscountVal));
   }
@@ -52,7 +60,7 @@ export function calculateBillingTotals(itemsOrOptions = [], discountTypeArg = "p
     discount,
     taxAmount,
     total,
-    grandTotal: subtotal,
+    grandTotal: total,
     items: processedItems,
   };
 }

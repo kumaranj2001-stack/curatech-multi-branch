@@ -88,7 +88,13 @@ const GRN: React.FC = () => {
         const tps = it.tabsPerStrip || 1;
         const addQty = it.qty + (it.freeStrips || 0) * tps;
         const gst = totalGst(it);
-        const idx = meds.findIndex((m) => m.name.toLowerCase() === it.name.toLowerCase() && m.batch === it.batch);
+        const targetBranch = g.branchId || "";
+        const idx = meds.findIndex(
+          (m) =>
+            m.name.toLowerCase() === it.name.toLowerCase() &&
+            m.batch === it.batch &&
+            (!targetBranch || !m.branchId || m.branchId === targetBranch)
+        );
         if (idx >= 0) {
           meds[idx] = {
             ...meds[idx],

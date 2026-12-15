@@ -164,11 +164,16 @@ class _SupportUtilitiesSectionState extends State<SupportUtilitiesSection> {
                         trailing: rel['ready'] == true && (rel['downloadUrl'] as String? ?? '').isNotEmpty
                             ? TextButton(
                                 onPressed: () {
-                                  final rawUrl = rel['downloadUrl'] as String;
+                                  final rawUrl = (rel['downloadUrl'] as String).trim();
                                   final target = rawUrl.startsWith('http')
                                       ? rawUrl
                                       : '${AppConfig.apiBaseUrl}$rawUrl';
-                                  launchUrl(Uri.parse(target), mode: LaunchMode.externalApplication);
+                                  final parsed = Uri.tryParse(target);
+                                  if (parsed == null || parsed.scheme != 'https') {
+                                    showNotice(context, 'Blocked insecure download link');
+                                    return;
+                                  }
+                                  launchUrl(parsed, mode: LaunchMode.externalApplication);
                                 },
                                 child: const Text('Download'),
                               )

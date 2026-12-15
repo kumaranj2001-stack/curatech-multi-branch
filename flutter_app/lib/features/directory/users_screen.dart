@@ -8,6 +8,25 @@ class UsersScreen extends StatelessWidget {
   final PharmacyStore store;
 
   Future<void> _addUser(BuildContext context) async {
+    final actorRole = store.currentUser?.role;
+    if (!isAdminLikeRole(actorRole)) {
+      showNotice(context, 'Access restricted: Admin privileges required.');
+      return;
+    }
+    final allowedRoles = actorRole == 'developer'
+        ? const [
+            DropdownMenuItem(value: 'staff', child: Text('Staff')),
+            DropdownMenuItem(value: 'admin', child: Text('Admin')),
+            DropdownMenuItem(value: 'superadmin', child: Text('Super Admin')),
+          ]
+        : actorRole == 'superadmin'
+            ? const [
+                DropdownMenuItem(value: 'staff', child: Text('Staff')),
+                DropdownMenuItem(value: 'admin', child: Text('Admin')),
+              ]
+            : const [
+                DropdownMenuItem(value: 'staff', child: Text('Staff')),
+              ];
     final nameCtrl = TextEditingController();
     final userCtrl = TextEditingController();
     final passCtrl = TextEditingController();
@@ -31,17 +50,13 @@ class UsersScreen extends StatelessWidget {
                 TextField(
                   controller: passCtrl,
                   obscureText: true,
-                  decoration: const InputDecoration(labelText: 'Password *'),
+                  decoration: const InputDecoration(labelText: 'Password * (min 8 chars)'),
                 ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   value: role,
                   decoration: const InputDecoration(labelText: 'Role'),
-                  items: const [
-                    DropdownMenuItem(value: 'staff', child: Text('Staff')),
-                    DropdownMenuItem(value: 'admin', child: Text('Admin')),
-                    DropdownMenuItem(value: 'superadmin', child: Text('Super Admin')),
-                  ],
+                  items: allowedRoles,
                   onChanged: (v) => setModalState(() => role = v ?? 'staff'),
                 ),
                 if (role != 'superadmin' && store.fullData.branches.isNotEmpty) ...[
@@ -65,13 +80,18 @@ class UsersScreen extends StatelessWidget {
         ),
       ),
     );
-    if (ok == true &&
-        nameCtrl.text.trim().isNotEmpty &&
-        userCtrl.text.trim().isNotEmpty &&
-        passCtrl.text.isNotEmpty) {
+    if (ok == true) {
+      if (nameCtrl.text.trim().isEmpty || userCtrl.text.trim().isEmpty) {
+        if (context.mounted) showNotice(context, 'Name and username are required');
+        return;
+      }
+      if (passCtrl.text.length < 8) {
+        if (context.mounted) showNotice(context, 'Password must be at least 8 characters');
+        return;
+      }
       final newUser = AppUser(
         id: generateId('u'),
-        username: userCtrl.text.trim(),
+        username: userCtrl.text.trim().toLowerCase(),
         password: passCtrl.text,
         name: nameCtrl.text.trim(),
         role: role,
@@ -79,9 +99,13 @@ class UsersScreen extends StatelessWidget {
         active: true,
         createdAt: DateTime.now().toUtc().toIso8601String(),
       );
-      await store.upsertEntity('users', newUser.id, newUser.toJson());
-      await store.recordAudit('USER_CREATE', '${newUser.username} ($role)');
-      if (context.mounted) showNotice(context, 'Created user ${newUser.username}');
+      try {
+        await store.createUserAccount(newUser);
+        await store.recordAudit('USER_CREATE', '${newUser.username} ($role)');
+        if (context.mounted) showNotice(context, 'Created user ${newUser.username}');
+      } catch (err) {
+        if (context.mounted) showNotice(context, '$err');
+      }
     }
   }
 

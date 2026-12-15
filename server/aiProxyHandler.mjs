@@ -14,12 +14,16 @@ export async function proxyOpenRouterChat(rawPayload = {}, originReferer = "") {
   const payload = sanitizeInput(rawPayload || {});
   const requestedModel = typeof payload.model === "string" ? payload.model.trim() : "google/gemini-2.5-flash";
   const model = ALLOWED_AI_MODELS.has(requestedModel) ? requestedModel : "google/gemini-2.5-flash";
-  const messages = Array.isArray(payload.messages) ? payload.messages : [];
+  const rawMessages = Array.isArray(payload.messages) ? payload.messages : [];
+  const allowedRoles = new Set(["system", "user", "assistant"]);
+  const messages = rawMessages
+    .slice(0, 20)
+    .filter((m) => m && typeof m === "object" && allowedRoles.has(String(m.role || "")) && m.content !== undefined);
   const max_tokens = Math.min(Math.max(Number(payload.max_tokens) || 4000, 1), 8192);
   const temperature = Math.min(Math.max(Number(payload.temperature) || 0.1, 0), 1);
 
   if (messages.length === 0) {
-    const err = new Error("At least one message is required.");
+    const err = new Error("At least one valid message is required.");
     err.statusCode = 400;
     throw err;
   }

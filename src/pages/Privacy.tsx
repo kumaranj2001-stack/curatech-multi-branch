@@ -20,13 +20,13 @@ const SECTIONS = [
     icon: CreditCard,
     tone: "text-emerald-600 bg-emerald-50 dark:bg-emerald-900/30",
     title: "Financial Transactions & Payment Security",
-    body: "All financial transactions — invoices, discounts, taxes, and purchase totals — are processed and recorded with the highest level of security. Payment details are handled with strict access control, totals are tamper-evident through audit trails, and no card or payment data is ever stored in plain text.",
+    body: "All financial transactions — invoices, discounts, taxes, and purchase totals — are recorded with branch scoping, calculation validation, and activity logging. Payment QR/UPI settings are managed by authorized roles and card numbers are never stored.",
   },
   {
     icon: KeyRound,
     tone: "text-violet-600 bg-violet-50 dark:bg-violet-900/30",
     title: "Credentials & Activity Logs",
-    body: "User accounts are role-based (Developer, Super Admin, Admin, Staff) with least-privilege access. Credentials and activity logs are robustly protected to prevent unauthorized access: every sign-in, edit, approval, and deletion is recorded in a tamper-evident audit log that only authorized roles can view.",
+    body: "User accounts use role-based access (Developer, Super Admin, Admin, Staff) with password hashing and session verification on supported backend endpoints. Key sign-ins, edits, approvals, and returns are recorded in an activity log visible to authorized oversight roles.",
   },
   {
     icon: Handshake,
@@ -49,7 +49,9 @@ export const Privacy: React.FC<{ onBack?: () => void }> = ({ onBack }) => (
       <div className="flex items-center gap-4 mb-8">
         {onBack && (
           <button
+            type="button"
             onClick={onBack}
+            aria-label="Back to sign in"
             className="w-10 h-10 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:shadow-md hover:-translate-x-0.5 transition-all"
             title="Back"
           >

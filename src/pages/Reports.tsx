@@ -11,11 +11,11 @@ const Reports: React.FC = () => {
   const { data, currentUser, viewBranchId, currentBranch, flags } = useStore();
   const [type, setType] = useState<ReportType>("daily");
 
-  const reportEnabled: Record<ReportType, boolean> = {
+  const reportEnabled = useMemo<Record<ReportType, boolean>>(() => ({
     daily: flags.repDaily, monthly: flags.repMonthly, purchases: flags.repPurchases,
     stock: flags.repStock, expiry: flags.repExpiry, pl: flags.repPL,
     tax: flags.repTax, user: flags.repUser, userSales: flags.repUserSales ?? true,
-  };
+  }), [flags.repDaily, flags.repMonthly, flags.repPurchases, flags.repStock, flags.repExpiry, flags.repPL, flags.repTax, flags.repUser, flags.repUserSales]);
 
   const pdfDownloadEnabled: Record<ReportType, boolean> = {
     daily: flags.repDailyPdf !== false,
@@ -316,7 +316,7 @@ const Reports: React.FC = () => {
             {(type === "daily" || type === "monthly") && (
               <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700 print:border-slate-300">
                 <table className="w-full text-left">
-                  <thead className="bg-[#0ea5e9] text-white print:bg-[#0ea5e9] print:text-white border-b border-sky-600">
+                  <thead className="bg-sky-700 text-white print:bg-sky-700 print:text-white border-b border-sky-800">
                     <tr>
                       <th className="px-3.5 py-2.5 text-xs font-bold uppercase tracking-wider text-white">Period</th>
                       <th className="px-3.5 py-2.5 text-xs font-bold uppercase tracking-wider text-white">Time</th>
@@ -360,7 +360,7 @@ const Reports: React.FC = () => {
             {type === "purchases" && (
               <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700 print:border-slate-300">
                 <table className="w-full text-left">
-                  <thead className="bg-[#0ea5e9] text-white print:bg-[#0ea5e9] print:text-white border-b border-sky-600">
+                  <thead className="bg-sky-700 text-white print:bg-sky-700 print:text-white border-b border-sky-800">
                     <tr>
                       <th className="px-3.5 py-2.5 text-xs font-bold uppercase tracking-wider text-white">GRN</th>
                       <th className="px-3.5 py-2.5 text-xs font-bold uppercase tracking-wider text-white">Date</th>

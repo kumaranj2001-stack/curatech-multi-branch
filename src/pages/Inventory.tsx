@@ -2,10 +2,11 @@ import React, { useMemo, useState } from "react";
 import { useStore, uid } from "../store/store";
 import {
   FileDown, Minus, Plus, Pencil, Trash2, Layers, CheckCircle2,
-  Building2, PackagePlus, ArrowRight, CornerDownLeft, Sparkles, X,
+  Building2, PackagePlus,
 } from "lucide-react";
 import { Card, CardBody, Input, Label, Button, Th, Td, Modal, Badge, EmptyState, Select } from "../components/ui";
-import { fmtCurrency, isExpired, daysToExpiry, downloadPDF, flashToast } from "../utils/helpers";
+import { fmtCurrency, isExpired, daysToExpiry, downloadPDF, flashToast, today as todayLocal } from "../utils/helpers";
+import { getSessionAuthHeaders, isLocalDevHost } from "../utils/security";
 import type { Medicine } from "../store/types";
 import { minStockOf } from "../store/types";
 
@@ -197,15 +198,15 @@ const Inventory: React.FC<InventoryProps> = ({ initialFilter, onConsumeFilter })
     const fetchNarcotics = async () => {
       const candidateEndpoints = [
         "/api/inventory/narcotic",
-        "http://localhost:3001/api/inventory/narcotic",
+        ...(isLocalDevHost() ? ["http://localhost:3001/api/inventory/narcotic"] : []),
       ];
 
       for (const ep of candidateEndpoints) {
         try {
           const res = await fetch(ep, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ filter: "narcotic", medicines: data.medicines }),
+            headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify({ filter: "narcotic" }),
           });
           if (res.ok) {
             const json = await res.json();
@@ -300,29 +301,6 @@ const Inventory: React.FC<InventoryProps> = ({ initialFilter, onConsumeFilter })
     setOpen(true);
   };
 
-  const openEdit = (m: Medicine) => {
-    setEdit(m);
-    setForm({
-      name: m.name,
-      batch: m.batch || "",
-      purchasePrice: m.purchasePrice ?? "",
-      sellingPrice: m.sellingPrice ?? "",
-      stock: m.stock ?? "",
-      supplier: m.supplier || "",
-      expiry: m.expiry || "",
-      mfgDate: m.mfgDate || "",
-      gst: m.gst ?? 5,
-      narcotic: Boolean(m.narcotic),
-      minStock: m.minStock ?? 10,
-    });
-    setSupplierQuery("");
-    setSupplierMenuOpen(false);
-    setOpen(true);
-  };
-
-  // When GRN Entry & Approvals is disabled, medicines must be added with full purchase details
-  const grnOff = !flags.grnModule;
-
   /* quick-edit the low-stock threshold straight from the table */
   const setMinStock = async (m: Medicine, v: number) => {
     if (!canCustomizeMinStock) {
@@ -337,14 +315,9 @@ const Inventory: React.FC<InventoryProps> = ({ initialFilter, onConsumeFilter })
     try {
       await fetch(`/api/inventory/medicine/${m.id}/min-stock`, {
         method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          "x-user-role": currentUser?.role || "",
-        },
+        headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           minStock: next,
-          role: currentUser?.role || "",
-          medicines: data.medicines,
         }),
       });
     } catch (apiErr) {
@@ -352,7 +325,7 @@ const Inventory: React.FC<InventoryProps> = ({ initialFilter, onConsumeFilter })
     }
   };
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayLocal();
 
   /* Add or update a medicine in the in-form staged batch table */
   const addToStagedList = () => {
@@ -575,7 +548,7 @@ const Inventory: React.FC<InventoryProps> = ({ initialFilter, onConsumeFilter })
     void (async () => {
       const candidateEndpoints = [
         "/api/inventory/medicines/batch",
-        "http://localhost:3001/api/inventory/medicines/batch",
+        ...(isLocalDevHost() ? ["http://localhost:3001/api/inventory/medicines/batch"] : []),
       ];
       for (const ep of candidateEndpoints) {
         try {
@@ -583,11 +556,10 @@ const Inventory: React.FC<InventoryProps> = ({ initialFilter, onConsumeFilter })
           const t = setTimeout(() => controller.abort(), 4000);
           const res = await fetch(ep, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
             signal: controller.signal,
             body: JSON.stringify({
               items: preparedMeds,
-              medicines: data.medicines,
               requirePurchaseDetails: true,
               supplier: selectedSupplier,
             }),
@@ -646,7 +618,7 @@ const Inventory: React.FC<InventoryProps> = ({ initialFilter, onConsumeFilter })
     try {
       await fetch(`/api/inventory/medicine/${edit.id}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ id: edit.id, patch: cleanMedicineData }),
       });
     } catch (apiErr) {
@@ -1380,6 +1352,7 @@ const Inventory: React.FC<InventoryProps> = ({ initialFilter, onConsumeFilter })
                               <div className="flex items-center justify-end gap-1">
                                 <button
                                   type="button"
+                                  aria-label={`Edit ${item.name}`}
                                   onClick={() => editStagedItem(item)}
                                   className="p-1 rounded text-sky-600 hover:bg-sky-50 dark:hover:bg-slate-700 transition"
                                   title="Edit this queued row"
@@ -1388,6 +1361,7 @@ const Inventory: React.FC<InventoryProps> = ({ initialFilter, onConsumeFilter })
                                 </button>
                                 <button
                                   type="button"
+                                  aria-label={`Remove ${item.name} from queue`}
                                   onClick={() => removeStagedItem(item.id)}
                                   className="p-1 rounded text-rose-600 hover:bg-rose-50 dark:hover:bg-slate-700 transition"
                                   title="Remove from queue"

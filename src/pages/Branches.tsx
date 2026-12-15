@@ -4,6 +4,7 @@ import { Card, CardBody, Input, Textarea, Label, Button, Modal, Badge, EmptyStat
 import type { Branch } from "../store/types";
 import { isOverseer } from "../store/types";
 import { flashToast } from "../utils/helpers";
+import { getSessionAuthHeaders } from "../utils/security";
 import { Building2, Plus, ShieldCheck } from "lucide-react";
 
 const Branches: React.FC = () => {
@@ -39,7 +40,7 @@ const Branches: React.FC = () => {
   const openNew = () => {
     // Branch adding is strictly restricted to Developer role
     if (!isDeveloper) {
-      flashToast("Access Denied: Only Developer can add new branches", "err");
+      flashToast("Access Denied: Only Developer can add new branches", "warn");
       return;
     }
     setEdit(null);
@@ -49,7 +50,7 @@ const Branches: React.FC = () => {
 
   const openEdit = (b: Branch) => {
     if (!isDeveloper) {
-      flashToast("Access Denied: Only Developer can edit branch details", "err");
+      flashToast("Access Denied: Only Developer can edit branch details", "warn");
       return;
     }
     setEdit(b);
@@ -80,16 +81,13 @@ const Branches: React.FC = () => {
       // Editing existing branch — strictly restricted to Developer
       if (!isDeveloper) {
         setLoading(false);
-        flashToast("Access Denied: Only Developer can edit branch details", "err");
+        flashToast("Access Denied: Only Developer can edit branch details", "warn");
         return;
       }
       try {
         await fetch(`/api/branches/${edit.id}`, {
           method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            "x-user-role": currentUser?.role || "",
-          },
+          headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             patch: {
               name: trimmedName,
@@ -100,7 +98,6 @@ const Branches: React.FC = () => {
               phone: form.phone.trim(),
               active: form.active,
             },
-            role: currentUser?.role,
           }),
         });
       } catch (err) {
@@ -132,7 +129,7 @@ const Branches: React.FC = () => {
       // Branch creation — strictly restricted to Developer
       if (!isDeveloper) {
         setLoading(false);
-        flashToast("Access Denied: Only Developer can add branches. Super Admin, Admin, and Staff cannot add branches.", "err");
+        flashToast("Access Denied: Only Developer can add branches. Super Admin, Admin, and Staff cannot add branches.", "warn");
         return;
       }
 
@@ -157,11 +154,8 @@ const Branches: React.FC = () => {
       try {
         const res = await fetch("/api/branches", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-user-role": currentUser?.role || "",
-          },
-          body: JSON.stringify({ ...payload, role: currentUser?.role }),
+          headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify(payload),
         });
 
         if (res.ok) {
@@ -195,7 +189,7 @@ const Branches: React.FC = () => {
 
   const toggleActive = async (b: Branch) => {
     if (!isDeveloper) {
-      flashToast("Access Denied: Only Developer can deactivate or activate branches", "err");
+      flashToast("Access Denied: Only Developer can deactivate or activate branches", "warn");
       return;
     }
     if (b.id === currentUser?.branchId) {
@@ -211,11 +205,8 @@ const Branches: React.FC = () => {
     try {
       await fetch(`/api/branches/${b.id}`, {
         method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          "x-user-role": currentUser?.role || "",
-        },
-        body: JSON.stringify({ patch: { active: !b.active }, role: currentUser?.role }),
+        headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ patch: { active: !b.active } }),
       });
     } catch (e) {
       console.warn("[Backend branch toggle warning]", e);
@@ -231,7 +222,7 @@ const Branches: React.FC = () => {
 
   const remove = async (b: Branch) => {
     if (!isDeveloper) {
-      flashToast("Access Denied: Only Developer can delete branches", "err");
+      flashToast("Access Denied: Only Developer can delete branches", "warn");
       return;
     }
     if (b.id === currentUser?.branchId) {
@@ -248,9 +239,7 @@ const Branches: React.FC = () => {
     try {
       await fetch(`/api/branches/${b.id}`, {
         method: "DELETE",
-        headers: {
-          "x-user-role": currentUser?.role || "",
-        },
+        headers: getSessionAuthHeaders(),
       });
     } catch (e) {
       console.warn("[Backend branch delete warning]", e);

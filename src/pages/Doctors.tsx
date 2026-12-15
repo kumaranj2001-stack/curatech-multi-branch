@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { useStore, uid } from "../store/store";
 import { Card, CardBody, Input, Label, Textarea, Button, Th, Td, Modal, EmptyState, Badge } from "../components/ui";
 import { fmtCurrency, fmtDate, flashToast } from "../utils/helpers";
-import { sanitizeText, sanitizePhone, isPlausiblePhone } from "../utils/security";
+import { sanitizeText, sanitizePhone, isPlausiblePhone, getSessionAuthHeaders } from "../utils/security";
 import type { Doctor } from "../store/types";
 import { Search, Phone, Building2, MapPin, Stethoscope, Pencil, Trash2, Eye, UserPlus, FileText } from "lucide-react";
 
@@ -120,7 +120,7 @@ export const Doctors: React.FC = () => {
         try {
           await fetch(`/api/doctors/${edit.id}`, {
             method: "PUT",
-            headers: { "Content-Type": "application/json" },
+            headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify({ id: edit.id, patch: cleanData }),
           });
         } catch (apiErr) {
@@ -140,7 +140,7 @@ export const Doctors: React.FC = () => {
         try {
           const res = await fetch("/api/doctors", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
             body: JSON.stringify(cleanData),
           });
           if (res.ok) {
@@ -181,7 +181,10 @@ export const Doctors: React.FC = () => {
     }
     if (!confirm(`Are you sure you want to delete ${d.name} (${d.hospital})?`)) return;
     try {
-      await fetch(`/api/doctors/${d.id}`, { method: "DELETE" });
+      await fetch(`/api/doctors/${d.id}`, {
+        method: "DELETE",
+        headers: getSessionAuthHeaders(),
+      });
     } catch (apiErr) {
       console.warn("[Backend Doctor Delete Warning]", apiErr);
     }
@@ -546,16 +549,18 @@ export const Doctors: React.FC = () => {
 
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
               <Button variant="secondary" onClick={() => setView(null)}>Close</Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  const d = view;
-                  setView(null);
-                  openEdit(d);
-                }}
-              >
-                <Pencil className="w-3.5 h-3.5" /> Edit Profile
-              </Button>
+              {isDev && (
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    const d = view;
+                    setView(null);
+                    openEdit(d);
+                  }}
+                >
+                  <Pencil className="w-3.5 h-3.5" /> Edit Profile
+                </Button>
+              )}
             </div>
           </div>
         </Modal>

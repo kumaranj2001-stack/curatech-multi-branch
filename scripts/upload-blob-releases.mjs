@@ -42,7 +42,10 @@ async function putWithStoreAccess(putFn, pathname, bodyOrFactory, options) {
     return { res, access: preferred };
   } catch (err) {
     const msg = String(err?.message || "");
-    if (err?.name === "BlobAccessError" || /private store|public store|access/i.test(msg)) {
+    const isStoreAccessMismatch =
+      err?.name === "BlobAccessError" ||
+      /\b(private store|public store|must use (?:public|private) access)\b/i.test(msg);
+    if (isStoreAccessMismatch) {
       const body = typeof bodyOrFactory === "function" ? bodyOrFactory() : bodyOrFactory;
       const res = await putFn(pathname, body, { ...options, access: alternate });
       return { res, access: alternate };

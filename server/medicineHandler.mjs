@@ -3,6 +3,9 @@
  * Handles validation, creation, updating, and deletion for inventory medicines.
  */
 
+import crypto from "node:crypto";
+import { isValidDocumentId } from "./securityMiddleware.mjs";
+
 // In-memory medicine cache for fast fallback & synchronization
 const memoryStore = new Map();
 
@@ -51,8 +54,16 @@ export function validateMedicinePayload(data = {}, options = {}) {
   }
 
   const today = new Date().toISOString().slice(0, 10);
-  if (mfgDate && mfgDate > today) {
-    errors.push("Manufacturing date cannot be in the future.");
+  const isIsoDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(new Date(`${s}T00:00:00Z`).getTime());
+  if (mfgDate) {
+    if (!isIsoDate(mfgDate)) {
+      errors.push("Manufacturing date must be in YYYY-MM-DD format.");
+    } else if (mfgDate > today) {
+      errors.push("Manufacturing date cannot be in the future.");
+    }
+  }
+  if (expiry && !isIsoDate(expiry)) {
+    errors.push("Expiry date must be in YYYY-MM-DD format.");
   }
 
   const isBlank = (value) => value === undefined || value === null || value === "";
@@ -67,7 +78,7 @@ export function validateMedicinePayload(data = {}, options = {}) {
     }
   } else {
     const rawStock = Number(data.stock);
-    const stockInvalid = isNaN(rawStock) || rawStock < 0 || (requirePurchaseDetails && rawStock <= 0);
+    const stockInvalid = !Number.isFinite(rawStock) || rawStock < 0 || (requirePurchaseDetails && rawStock <= 0);
     if (stockInvalid) {
       errors.push(
         requirePurchaseDetails
@@ -87,7 +98,7 @@ export function validateMedicinePayload(data = {}, options = {}) {
     }
   } else {
     const rawPurchasePrice = Number(data.purchasePrice);
-    const priceInvalid = isNaN(rawPurchasePrice) || rawPurchasePrice < 0 || (requirePurchaseDetails && rawPurchasePrice <= 0);
+    const priceInvalid = !Number.isFinite(rawPurchasePrice) || rawPurchasePrice < 0 || (requirePurchaseDetails && rawPurchasePrice <= 0);
     if (priceInvalid) {
       errors.push(
         requirePurchaseDetails
@@ -107,7 +118,7 @@ export function validateMedicinePayload(data = {}, options = {}) {
     }
   } else {
     const rawSellingPrice = Number(data.sellingPrice);
-    const priceInvalid = isNaN(rawSellingPrice) || rawSellingPrice < 0 || (requirePurchaseDetails && rawSellingPrice <= 0);
+    const priceInvalid = !Number.isFinite(rawSellingPrice) || rawSellingPrice < 0 || (requirePurchaseDetails && rawSellingPrice <= 0);
     if (priceInvalid) {
       errors.push(
         requirePurchaseDetails
@@ -131,13 +142,13 @@ export function validateMedicinePayload(data = {}, options = {}) {
   let parsedGst = 5;
   if (data.gst !== undefined && data.gst !== null && data.gst !== "") {
     const rawGst = Number(data.gst);
-    parsedGst = isNaN(rawGst) || rawGst < 0 ? 0 : Math.round(rawGst * 100) / 100;
+    parsedGst = !Number.isFinite(rawGst) || rawGst < 0 ? 0 : Math.min(100, Math.round(rawGst * 100) / 100);
   }
 
   let parsedMinStock = 10;
   if (data.minStock !== undefined && data.minStock !== null && data.minStock !== "") {
     const rawMin = Number(data.minStock);
-    parsedMinStock = isNaN(rawMin) || rawMin < 0 ? 0 : Math.round(rawMin);
+    parsedMinStock = !Number.isFinite(rawMin) || rawMin < 0 ? 0 : Math.min(99999, Math.round(rawMin));
   }
 
   if (errors.length > 0) {
@@ -186,9 +197,15 @@ export function createMedicine(payload = {}, medicines = [], options = {}) {
     throw err;
   }
 
+  if (payload.id !== undefined && !isValidDocumentId(String(payload.id))) {
+    const err = new Error("Invalid medicine identifier format.");
+    err.statusCode = 400;
+    throw err;
+  }
+
   const clean = validation.cleanData;
   const newMedicine = {
-    id: payload.id || `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    id: payload.id ? String(payload.id).trim() : `m_${crypto.randomUUID()}`,
     ...clean,
     branchId: clean.branchId || "br_main",
     createdAt: clean.createdAt || new Date().toISOString(),
@@ -231,10 +248,12 @@ export function createMedicineBatch(items = [], existingMedicines = [], options 
     const validation = validateMedicinePayload(itemData, options);
     if (!validation.isValid) {
       errors.push(`Item #${index + 1} (${itemData.name || "Unnamed"}): ${validation.message}`);
+    } else if (itemData.id !== undefined && !isValidDocumentId(String(itemData.id))) {
+      errors.push(`Item #${index + 1} (${itemData.name || "Unnamed"}): Invalid medicine identifier format.`);
     } else {
       const clean = validation.cleanData;
       const newMedicine = {
-        id: itemData.id || `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        id: itemData.id ? String(itemData.id).trim() : `m_${crypto.randomUUID()}`,
         ...clean,
         branchId: clean.branchId || "br_main",
         createdAt: clean.createdAt || new Date().toISOString(),
@@ -297,7 +316,7 @@ export function updateMedicineMinStock(id, minStock, role, medicines = []) {
   }
 
   const rawMin = Number(minStock);
-  if (isNaN(rawMin) || rawMin < 0) {
+  if (!Number.isFinite(rawMin) || rawMin < 0) {
     const err = new Error("Minimum Stock must be a valid non-negative integer.");
     err.statusCode = 400;
     throw err;
@@ -341,7 +360,7 @@ export function updateMedicine(id, patch = {}, medicines = [], role = "") {
   const current = medicines[idx];
 
   // Restrict customizing minStock exclusively to Developer and Admin roles
-  if (patch.minStock !== undefined && patch.minStock !== current.minStock && role) {
+  if (patch.minStock !== undefined && patch.minStock !== current.minStock) {
     if (!isAuthorizedForMinStock(role)) {
       const err = new Error("Access Denied: Only Developer and Admin roles can customize Minimum Stock.");
       err.statusCode = 403;
@@ -396,7 +415,7 @@ export function searchMedicines(medicines = [], options = {}) {
   let filtered = Array.isArray(medicines) ? medicines : [];
 
   if (branchId) {
-    filtered = filtered.filter((m) => !m.branchId || m.branchId === branchId || m.branchId === "br_main");
+    filtered = filtered.filter((m) => !m.branchId || m.branchId === branchId);
   }
 
   if (q) {

@@ -41,7 +41,7 @@ const emptyItem = (): PurchaseItem => ({
 export const ApprovedGrn: React.FC = () => {
   const { data, setData, currentUser, log } = useStore();
 
-  const isDev = isOverseer(currentUser?.role);
+  const isDev = currentUser?.role === "developer";
 
   // Search & Filter state
   const [search, setSearch] = useState("");
@@ -184,7 +184,13 @@ export const ApprovedGrn: React.FC = () => {
           const newQ = newMap.get(key) || 0;
           const delta = newQ - oldQ;
 
-          const idx = meds.findIndex((m) => m.name.toLowerCase() === name && m.batch === batch);
+          const targetBranch = updatedGrn.branchId || "";
+          const idx = meds.findIndex(
+            (m) =>
+              m.name.toLowerCase() === name &&
+              m.batch === batch &&
+              (!targetBranch || !m.branchId || m.branchId === targetBranch)
+          );
           if (idx >= 0) {
             meds[idx] = {
               ...meds[idx],
@@ -234,10 +240,16 @@ export const ApprovedGrn: React.FC = () => {
       let meds = [...d.medicines];
 
       if (reverseStockOnDelete) {
+        const targetBranch = deleteTarget.branchId || "";
         deleteTarget.items.forEach((it) => {
           const tps = it.tabsPerStrip || 1;
           const addedQty = it.qty + (it.freeStrips || 0) * tps;
-          const idx = meds.findIndex((m) => m.name.toLowerCase() === it.name.toLowerCase() && m.batch === it.batch);
+          const idx = meds.findIndex(
+            (m) =>
+              m.name.toLowerCase() === it.name.toLowerCase() &&
+              m.batch === it.batch &&
+              (!targetBranch || !m.branchId || m.branchId === targetBranch)
+          );
           if (idx >= 0) {
             meds[idx] = {
               ...meds[idx],
@@ -391,10 +403,10 @@ export const ApprovedGrn: React.FC = () => {
                     <span className="font-bold text-sky-700 dark:text-sky-400">{fmtCurrency(g.total)}</span>
                     <div className="flex items-center gap-1.5">
                       <Button size="sm" variant="secondary" onClick={() => setViewGrn(g)}>👁 View</Button>
-                      <Button size="sm" variant="secondary" onClick={() => openEdit(g)} title="Developer Edit">
+                      <Button size="sm" variant="secondary" onClick={() => openEdit(g)} title="Developer Edit" aria-label={`Edit approved GRN ${g.number}`}>
                         <Pencil className="w-3.5 h-3.5 text-amber-600" />
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setDeleteTarget(g)} title="Developer Delete">
+                      <Button size="sm" variant="ghost" onClick={() => setDeleteTarget(g)} title="Developer Delete" aria-label={`Delete approved GRN ${g.number}`}>
                         <Trash2 className="w-3.5 h-3.5 text-rose-600" />
                       </Button>
                     </div>
@@ -456,6 +468,7 @@ export const ApprovedGrn: React.FC = () => {
                           variant="secondary"
                           onClick={() => openEdit(g)}
                           title="Edit Approved GRN (Developer role)"
+                          aria-label={`Edit approved GRN ${g.number}`}
                           className="hover:border-amber-400"
                         >
                           <Pencil className="w-3.5 h-3.5 text-amber-600" />
@@ -465,6 +478,7 @@ export const ApprovedGrn: React.FC = () => {
                           variant="ghost"
                           onClick={() => setDeleteTarget(g)}
                           title="Delete Approved GRN (Developer role)"
+                          aria-label={`Delete approved GRN ${g.number}`}
                           className="hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -658,6 +672,7 @@ export const ApprovedGrn: React.FC = () => {
                       onClick={() => removeDraftItem(i)}
                       className="absolute top-2 right-2 w-6 h-6 rounded-full bg-rose-100 dark:bg-rose-900/40 text-rose-600 dark:text-rose-300 flex items-center justify-center hover:bg-rose-200 transition"
                       title="Remove item"
+                      aria-label={`Remove item ${i + 1}`}
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
@@ -674,7 +689,7 @@ export const ApprovedGrn: React.FC = () => {
                       </div>
                       <div>
                         <Label className="text-[11px]">Expiry *</Label>
-                        <Input type="month" value={it.expiry} onChange={(e) => updDraftItem(i, "expiry", e.target.value)} />
+                        <Input type="date" value={it.expiry} onChange={(e) => updDraftItem(i, "expiry", e.target.value)} />
                       </div>
                     </div>
 

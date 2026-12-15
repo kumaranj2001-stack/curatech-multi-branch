@@ -26,3 +26,17 @@ int? daysUntilExpiry(String? expiryIso) {
   final target = DateTime(exp.year, exp.month, exp.day);
   return target.difference(today).inDays;
 }
+
+String csvEscape(String? value) {
+  final raw = value ?? '';
+  final trimmed = raw.trimLeft();
+  final safe = (trimmed.startsWith('=') ||
+          trimmed.startsWith('+') ||
+          trimmed.startsWith('-') ||
+          trimmed.startsWith('@') ||
+          raw.startsWith('\t') ||
+          raw.startsWith('\r'))
+      ? "'$raw"
+      : raw;
+  return '"${safe.replaceAll('"', '""')}"';
+}

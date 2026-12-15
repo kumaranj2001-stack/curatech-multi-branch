@@ -7,7 +7,6 @@ import { fmtDateTime, downloadPDF } from "../utils/helpers";
 const Audit: React.FC = () => {
   const { data, flags, currentUser, clearAuditLog } = useStore();
   const [q, setQ] = useState("");
-  const isOverseerRole = currentUser?.role === "superadmin" || currentUser?.role === "developer";
   const isDev = currentUser?.role === "developer";
 
   const branchOf = (id?: string) => data.branches.find((b) => b.id === id)?.code || (id ? "—" : "HQ");
@@ -79,11 +78,11 @@ const Audit: React.FC = () => {
         <CardBody className="p-0">
           <div className="overflow-x-auto max-h-[70vh] overflow-y-auto">
             <table className="w-full">
-              <thead className="bg-slate-50 border-b border-slate-200 sticky top-0"><tr><Th>Time</Th><Th>User</Th><Th>Branch</Th><Th>Action</Th><Th>Details</Th></tr></thead>
-              <tbody className="divide-y divide-slate-100">
+              <thead className="bg-slate-50 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 sticky top-0"><tr><Th>Time</Th><Th>User</Th><Th>Branch</Th><Th>Action</Th><Th>Details</Th></tr></thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-700/60">
                 {filtered.map((a) => (
-                  <tr key={a.id} className="hover:bg-slate-50 transition-colors">
-                    <Td className="text-xs text-slate-500">{fmtDateTime(a.timestamp)}</Td>
+                  <tr key={a.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40 transition-colors">
+                    <Td className="text-xs text-slate-500 dark:text-slate-400">{fmtDateTime(a.timestamp)}</Td>
                     <Td className="font-medium">{a.user}</Td>
                     <Td><span className="text-[11px] font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-900/30 border border-teal-200 dark:border-teal-800 px-2 py-0.5 rounded-full">{branchOf(a.branchId)}</span></Td>
                     <Td><span className="text-xs font-mono bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded">{a.action}</span></Td>

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { StoreProvider, useStore } from "./store/store";
 import { ThemeProvider } from "./store/theme";
 import { isOverseer, planAllowsMultiBranch } from "./store/types";
@@ -39,47 +39,32 @@ const Inner: React.FC = () => {
     setPage("inventory");
   };
 
+  const resolvedPage: PageId = useMemo(() => {
+    if (!currentUser) return "dashboard";
+    const staffAllowed: PageId[] = ["dashboard", "billing", "invoices", "purchases", "salesReturn", "patients", "inventory"];
+    if (currentUser.role === "staff" && !staffAllowed.includes(page)) return "dashboard";
+    if (page === "approvedGrn" && currentUser.role !== "developer") return "dashboard";
+    if (page === "audit" && currentUser.role !== "developer") return "dashboard";
+    if (page === "branches" && (!isOverseer(currentUser.role) || flags.multiBranch === false || (currentUser.role !== "developer" && !planAllowsMultiBranch(staffPlan, customStaffPlanLimits)))) {
+      return "dashboard";
+    }
+    if (page === "privacy" && currentUser.role !== "developer") return "settings";
+    if (page === "users" && currentUser.role !== "admin" && !isOverseer(currentUser.role)) return "dashboard";
+    if (!flags.grnModule && (page === "purchases" || page === "grn" || page === "approvedGrn")) return "dashboard";
+    if (!flags.auditEnabled && page === "audit") return "dashboard";
+    return page;
+  }, [currentUser, page, flags.multiBranch, flags.grnModule, flags.auditEnabled, staffPlan, customStaffPlanLimits]);
+
+  useEffect(() => {
+    if (currentUser && resolvedPage !== page) {
+      setPage(resolvedPage);
+    }
+  }, [currentUser, resolvedPage, page]);
+
   if (!currentUser) return <Login />;
 
-  // Pages allowed for staff
-  const staffAllowed: PageId[] = ["dashboard", "billing", "invoices", "purchases", "salesReturn", "patients", "inventory"];
-  if (currentUser.role === "staff" && !staffAllowed.includes(page)) {
-    setPage("dashboard");
-    return null;
-  }
-  // Audit and branches are overseer-only (super admin / developer)
-  if ((page === "audit" || page === "branches") && !isOverseer(currentUser.role)) {
-    setPage("dashboard");
-    return null;
-  }
-  // Standalone Privacy page is strictly for Developer (Super Admin, Admin, and Staff access it inside Settings)
-  if (page === "privacy" && currentUser.role !== "developer") {
-    setPage("settings");
-    return null;
-  }
-  // Branches tab / multi-branch tools: Developer and Super Admin access requires multiBranch feature flag enabled
-  if (page === "branches" && (flags.multiBranch === false || (currentUser.role !== "developer" && !planAllowsMultiBranch(staffPlan, customStaffPlanLimits)))) {
-    setPage("dashboard");
-    return null;
-  }
-  // Users is admin/overseer only; Settings is open to staff too (branch payment settings)
-  if (page === "users" && currentUser.role !== "admin" && !isOverseer(currentUser.role)) {
-    setPage("dashboard");
-    return null;
-  }
-  // GRN module disabled by developer toggle
-  if (!flags.grnModule && (page === "purchases" || page === "grn" || page === "approvedGrn")) {
-    setPage("dashboard");
-    return null;
-  }
-  // Audit hidden when logging is disabled
-  if (!flags.auditEnabled && page === "audit") {
-    setPage("dashboard");
-    return null;
-  }
-
   let content: React.ReactNode;
-  switch (page) {
+  switch (resolvedPage) {
     case "dashboard": content = <Dashboard setPage={setPage} onOpenInvoice={openInvoice} onOpenInventory={openInventory} />; break;
     case "billing": content = <Billing />; break;
     case "invoices": content = <Invoices focusId={invoiceFocus} onConsumeFocus={() => setInvoiceFocus(null)} />; break;
@@ -101,7 +86,7 @@ const Inner: React.FC = () => {
     default: content = <Dashboard setPage={setPage} />;
   }
 
-  return <Layout page={page} setPage={setPage}>{content}</Layout>;
+  return <Layout page={resolvedPage} setPage={setPage}>{content}</Layout>;
 };
 
 const App: React.FC = () => (

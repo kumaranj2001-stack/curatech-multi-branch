@@ -9,14 +9,17 @@ import { parseBranchBackup } from "../store/store";
 import { firebaseConfig } from "../config/firebaseConfig";
 import Privacy from "./Privacy";
 import SupportUtilities from "../components/SupportUtilities";
-import { FileDown, Upload, Package, Filter, BarChart3, LayoutDashboard, QrCode, Loader2, ShieldCheck, CreditCard, AlertTriangle, Clock, Sliders, Trash2, Shield, Building2, Stethoscope, GitBranch, Store, LifeBuoy } from "lucide-react";
+import { getSessionAuthHeaders } from "../utils/security";
+import { FileDown, Upload, Package, Filter, BarChart3, LayoutDashboard, QrCode, Loader2, ShieldCheck, CreditCard, AlertTriangle, Clock, Sliders, Trash2, Building2, Stethoscope, GitBranch, Store, LifeBuoy } from "lucide-react";
 
 const Toggle: React.FC<{ on: boolean; onChange: (v: boolean) => void; label: string; hint?: string; disabled?: boolean }> = ({ on, onChange, label, hint, disabled }) => (
   <button
     type="button"
+    role="switch"
+    aria-checked={on}
     disabled={disabled}
     onClick={() => !disabled && onChange(!on)}
-    className={`w-full flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-left group transition-all ${
+    className={`w-full flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-left group transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
       disabled
         ? "opacity-60 cursor-not-allowed border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/50"
         : "hover:border-sky-300 dark:hover:border-sky-700 hover:shadow-sm"
@@ -24,10 +27,10 @@ const Toggle: React.FC<{ on: boolean; onChange: (v: boolean) => void; label: str
   >
     <span className="min-w-0">
       <span className="block text-sm font-medium text-slate-800 dark:text-slate-200">{label}</span>
-      {hint && <span className="block text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">{hint}</span>}
-      {disabled && <span className="block text-[10px] text-amber-600 dark:text-amber-400 mt-0.5 font-medium">Developer & Admin roles only</span>}
+      {hint && <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{hint}</span>}
+      {disabled && <span className="block text-[10px] text-amber-700 dark:text-amber-400 mt-0.5 font-medium">Developer & Admin roles only</span>}
     </span>
-    <span className={`relative shrink-0 w-11 h-6 rounded-full transition-colors duration-200 ${on && !disabled ? "bg-emerald-500" : on ? "bg-emerald-300 dark:bg-emerald-800" : "bg-slate-300 dark:bg-slate-600"}`}>
+    <span aria-hidden="true" className={`relative shrink-0 w-11 h-6 rounded-full transition-colors duration-200 ${on && !disabled ? "bg-emerald-600" : on ? "bg-emerald-300 dark:bg-emerald-800" : "bg-slate-300 dark:bg-slate-600"}`}>
       <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform duration-200 ${on ? "translate-x-5" : "translate-x-0"}`} />
     </span>
   </button>
@@ -42,24 +45,27 @@ const SubToggle: React.FC<{
 }> = ({ on, disabled, onChange, label, hint }) => (
   <button
     type="button"
+    role="switch"
+    aria-checked={on && !disabled}
     disabled={disabled}
     onClick={() => !disabled && onChange(!on)}
-    className={`w-full flex items-center justify-between gap-3 p-2.5 rounded-lg border text-left transition-all ${
+    className={`w-full flex items-center justify-between gap-3 p-2.5 rounded-lg border text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
       disabled
         ? "opacity-50 cursor-not-allowed border-slate-200 dark:border-slate-800 bg-slate-100/50 dark:bg-slate-900/40"
         : "border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 hover:border-sky-300 dark:hover:border-sky-700 hover:shadow-xs"
     }`}
   >
     <span className="min-w-0 flex items-center gap-2">
-      <FileDown className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+      <FileDown aria-hidden="true" className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
       <span className="min-w-0">
         <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">{label}</span>
-        {hint && <span className="block text-[10px] text-slate-400 dark:text-slate-500 mt-0.5">{hint}</span>}
+        {hint && <span className="block text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">{hint}</span>}
       </span>
     </span>
     <span
+      aria-hidden="true"
       className={`relative shrink-0 w-9 h-5 rounded-full transition-colors duration-200 ${
-        on && !disabled ? "bg-emerald-500" : "bg-slate-300 dark:bg-slate-600"
+        on && !disabled ? "bg-emerald-600" : "bg-slate-300 dark:bg-slate-600"
       }`}
     >
       <span
@@ -384,35 +390,24 @@ const OPERATIONAL_UTILITY_CONTROLS: { key: keyof FeatureFlags; label: string; hi
 const FIRESTORE_RULES = `rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Reject oversized or malformed writes (safely allows delete)
-    function sane() {
-      return request.method == 'delete' || (request.resource != null && request.resource.data.size() < 60);
-    }
+    function isAuthenticated() { return request.auth != null; }
+    function sane() { return request.method == 'delete' || (request.resource != null && request.resource.data.size() < 60); }
+    function hasRole(roleList) { return isAuthenticated() && request.auth.token.role in roleList; }
+    function isOverseer() { return hasRole(['developer', 'superadmin']); }
+    function isDeveloper() { return hasRole(['developer']); }
+    function matchesUserBranch(docData) { return isOverseer() || (request.auth.token.branchId is string && docData.branchId == request.auth.token.branchId); }
 
-    // System metadata: readable, writable, never deletable
-    match /gp_meta/{doc} {
-      allow read: if true;
-      allow create, update: if sane();
-      allow delete: if false;
-    }
-
-    // Audit trail is append-only — no tampering or deletion
-    match /gp_audit/{doc} {
-      allow read: if true;
-      allow create: if sane();
-      allow update, delete: if false;
-    }
-
-    // Operational collections: validated reads/writes
-    match /gp_branches/{doc}  { allow read: if true; allow write: if sane(); }
-    match /gp_users/{doc}     { allow read: if true; allow write: if sane() && (request.method == 'delete' || request.resource.data.password is string); }
-    match /gp_medicines/{doc} { allow read: if true; allow write: if sane(); }
-    match /gp_patients/{doc}  { allow read: if true; allow write: if sane(); }
-    match /gp_doctors/{doc}   { allow read: if true; allow write: if sane(); }
-    match /gp_invoices/{doc}  { allow read: if true; allow write: if sane(); }
-    match /gp_suppliers/{doc} { allow read: if true; allow write: if sane(); }
-    match /gp_grns/{doc}      { allow read: if true; allow write: if sane(); }
-    match /gp_returns/{doc}   { allow read: if true; allow write: if sane(); }
+    match /gp_meta/{doc} { allow read: if isAuthenticated(); allow create, update: if isOverseer() && sane(); allow delete: if false; }
+    match /gp_audit/{doc} { allow read: if isOverseer(); allow create: if isAuthenticated() && sane() && request.resource.data.action is string; allow update, delete: if false; }
+    match /gp_branches/{doc} { allow read: if isAuthenticated(); allow write: if isDeveloper() && sane(); }
+    match /gp_users/{doc} { allow read: if hasRole(['developer', 'superadmin', 'admin']) && matchesUserBranch(resource.data); allow create: if hasRole(['developer', 'superadmin', 'admin']) && sane() && request.resource.data.username is string && request.resource.data.password is string; allow update: if hasRole(['developer', 'superadmin', 'admin']) && sane() && matchesUserBranch(resource.data); allow delete: if isDeveloper(); }
+    match /gp_medicines/{doc} { allow read: if isAuthenticated() && matchesUserBranch(resource.data); allow write: if isAuthenticated() && sane() && (request.method == 'delete' ? matchesUserBranch(resource.data) : matchesUserBranch(request.resource.data)); }
+    match /gp_patients/{doc}  { allow read: if isAuthenticated() && matchesUserBranch(resource.data); allow write: if isAuthenticated() && sane() && (request.method == 'delete' ? matchesUserBranch(resource.data) : matchesUserBranch(request.resource.data)); }
+    match /gp_doctors/{doc}   { allow read: if isAuthenticated() && matchesUserBranch(resource.data); allow write: if isAuthenticated() && sane() && (request.method == 'delete' ? matchesUserBranch(resource.data) : matchesUserBranch(request.resource.data)); }
+    match /gp_invoices/{doc}  { allow read: if isAuthenticated() && matchesUserBranch(resource.data); allow write: if isAuthenticated() && sane() && (request.method == 'delete' ? matchesUserBranch(resource.data) : matchesUserBranch(request.resource.data)); }
+    match /gp_suppliers/{doc} { allow read: if isAuthenticated() && matchesUserBranch(resource.data); allow write: if hasRole(['developer', 'superadmin', 'admin']) && sane() && (request.method == 'delete' ? matchesUserBranch(resource.data) : matchesUserBranch(request.resource.data)); }
+    match /gp_grns/{doc}      { allow read: if isAuthenticated() && matchesUserBranch(resource.data); allow write: if isAuthenticated() && sane() && (request.method == 'delete' ? matchesUserBranch(resource.data) : matchesUserBranch(request.resource.data)); }
+    match /gp_returns/{doc}   { allow read: if isAuthenticated() && matchesUserBranch(resource.data); allow write: if isAuthenticated() && sane() && (request.method == 'delete' ? matchesUserBranch(resource.data) : matchesUserBranch(request.resource.data)); }
   }
 }`;
 
@@ -504,12 +499,21 @@ const Settings: React.FC = () => {
 
   const [upiId, setUpiId] = useState(branchPay.upiId || "");
   const [upiName, setUpiName] = useState(branchPay.upiName || "");
+  const [upiDirty, setUpiDirty] = useState(false);
   const [uploadingQr, setUploadingQr] = useState(false);
 
   React.useEffect(() => {
+    setUpiDirty(false);
     setUpiId(branchPay.upiId || "");
     setUpiName(branchPay.upiName || "");
-  }, [activePayBranchId, branchPay.upiId, branchPay.upiName]);
+  }, [activePayBranchId]);
+
+  React.useEffect(() => {
+    if (!upiDirty) {
+      setUpiId(branchPay.upiId || "");
+      setUpiName(branchPay.upiName || "");
+    }
+  }, [upiDirty, branchPay.upiId, branchPay.upiName]);
 
   const onQrFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -546,6 +550,7 @@ const Settings: React.FC = () => {
   const [storeProfileSaving, setStoreProfileSaving] = useState(false);
 
   React.useEffect(() => {
+    if (storeProfileSaving) return;
     const prof = branchProfiles[targetStoreBranchId] || {};
     const br = data.branches.find((b) => b.id === targetStoreBranchId) || targetStoreBranch;
     setStoreProfileForm({
@@ -554,7 +559,7 @@ const Settings: React.FC = () => {
       address: prof.address ?? br.address ?? "",
       contact: prof.contact ?? br.phone ?? "",
     });
-  }, [targetStoreBranchId, branchProfiles, data.branches]);
+  }, [targetStoreBranchId, storeProfileSaving]);
 
   const handleSaveStoreProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -594,10 +599,7 @@ const Settings: React.FC = () => {
       try {
         await fetch(`/api/branches/${targetStoreBranchId}`, {
           method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            "x-user-role": currentUser?.role || "",
-          },
+          headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             patch: {
               name: trimmedName,
@@ -606,7 +608,6 @@ const Settings: React.FC = () => {
               gstNumber: trimmedGst,
               phone: trimmedPhone,
             },
-            role: currentUser?.role,
           }),
         });
       } catch (err) {
@@ -1161,11 +1162,8 @@ const Settings: React.FC = () => {
                             flashToast(`Minimum Stock feature ${v ? "enabled" : "disabled"} on all devices`, v ? "ok" : "warn");
                             fetch("/api/inventory/settings", {
                               method: "POST",
-                              headers: {
-                                "Content-Type": "application/json",
-                                "x-user-role": currentUser?.role || "",
-                              },
-                              body: JSON.stringify({ minStockFeature: v, role: currentUser?.role || "" }),
+                              headers: getSessionAuthHeaders({ "Content-Type": "application/json" }),
+                              body: JSON.stringify({ minStockFeature: v }),
                             }).catch(() => {});
                             return;
                           }
@@ -1456,10 +1454,10 @@ const Settings: React.FC = () => {
                   </div>
                 )}
                 <div className="flex gap-2">
-                  <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 active:scale-95 transition-all">
+                  <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sky-700 text-white text-sm font-semibold hover:bg-sky-800 focus-within:ring-2 focus-within:ring-sky-500 active:scale-95 transition-all">
                     {uploadingQr ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
                     {uploadingQr ? "Uploading..." : branchPay.upiQr ? "Replace QR" : "Upload QR"}
-                    <input type="file" accept="image/*" className="hidden" onChange={onQrFile} />
+                    <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={onQrFile} />
                   </label>
                   {branchPay.upiQr && (
                     <button
@@ -1478,16 +1476,18 @@ const Settings: React.FC = () => {
               {/* UPI details */}
               <div className="space-y-3">
                 <div>
-                  <Label>UPI ID</Label>
-                  <Input value={upiId} onChange={(e) => setUpiId(e.target.value)} placeholder="yourname@bank" />
+                  <Label htmlFor="settings-upi-id">UPI ID</Label>
+                  <Input id="settings-upi-id" value={upiId} onChange={(e) => { setUpiDirty(true); setUpiId(e.target.value); }} placeholder="yourname@bank" />
                 </div>
                 <div>
-                  <Label>Payee Name</Label>
-                  <Input value={upiName} onChange={(e) => setUpiName(e.target.value)} placeholder="Shop / account holder name" />
+                  <Label htmlFor="settings-upi-name">Payee Name</Label>
+                  <Input id="settings-upi-name" value={upiName} onChange={(e) => { setUpiDirty(true); setUpiName(e.target.value); }} placeholder="Shop / account holder name" />
                 </div>
                 <Button
                   onClick={() => {
                     setBranchPayment(activePayBranchId, { upiId: upiId.trim(), upiName: upiName.trim() });
+                    setUpiDirty(false);
+                    log("PAYMENT_SETTINGS_UPDATE", `Updated UPI payment details for ${activePayBranchId}`);
                     flashToast("Payment details saved for this branch on all devices");
                   }}
                 >
@@ -1534,7 +1534,7 @@ const Settings: React.FC = () => {
           <div className="flex flex-wrap gap-3">
             <Button onClick={exportBranch} disabled={!targetBackupBranchId}>📥 Backup</Button>
             <Button variant="secondary" onClick={() => fileRef.current?.click()} disabled={!targetBackupBranchId}>📤 Restore</Button>
-            <input ref={fileRef} type="file" accept=".json" onChange={importBranch} className="hidden" />
+            <input ref={fileRef} type="file" accept=".json" onChange={importBranch} className="sr-only" aria-label="Restore branch backup JSON file" />
           </div>
         </CardBody>
       </Card>

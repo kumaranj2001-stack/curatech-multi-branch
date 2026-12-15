@@ -1,4 +1,5 @@
 import logoUrl from "../assets/logo.png";
+import { sanitizeCsvCell, sanitizeFilename } from "./security";
 
 export const fmtCurrency = (n: number) => "₹" + (n || 0).toFixed(2);
 
@@ -37,9 +38,38 @@ export const fmtTime = (d: string | Date) => {
   if (isNaN(dt.getTime())) return "—";
   return dt.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
 };
-export const today = () => new Date().toISOString().slice(0, 10);
-export const isExpired = (d: string) => new Date(d) < new Date(new Date().toDateString());
-export const daysToExpiry = (d: string) => Math.ceil((new Date(d).getTime() - Date.now()) / 86400000);
+export const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+function parseDateSafe(d: string): Date | null {
+  const s = String(d || "").trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const [y, m, day] = s.split("-").map(Number);
+    const dt = new Date(y, m - 1, day);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  const dt = new Date(s);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
+export const isExpired = (d: string) => {
+  const dt = parseDateSafe(d);
+  if (!dt) return false;
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  return dt < startOfToday;
+};
+
+export const daysToExpiry = (d: string) => {
+  const dt = parseDateSafe(d);
+  if (!dt) return Number.POSITIVE_INFINITY;
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  return Math.ceil((dt.getTime() - startOfToday.getTime()) / 86400000);
+};
 
 /* ── download helpers ──────────────────────────────────────────────────────
    Robust across Chrome / Edge / Firefox / Safari:
@@ -88,16 +118,16 @@ export function downloadCSV(filename: string, rows: (string | number)[][]) {
   }
   const csv = "\uFEFF" + rows
     .map((r) => r.map((c) => {
-      const s = String(c ?? "");
+      const s = sanitizeCsvCell(c);
       return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     }).join(","))
     .join("\r\n");
-  triggerDownload(new Blob([csv], { type: "text/csv;charset=utf-8;" }), filename);
+  triggerDownload(new Blob([csv], { type: "text/csv;charset=utf-8;" }), sanitizeFilename(filename, "export.csv"));
   flashToast(`📥 ${filename.replace(/\.csv$/i, "")} exported`);
 }
 
 export function downloadJSON(filename: string, obj: unknown) {
-  triggerDownload(new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" }), filename);
+  triggerDownload(new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" }), sanitizeFilename(filename, "export.json"));
   flashToast(`📥 ${filename.replace(/\.json$/i, "")} exported`);
 }
 
@@ -143,7 +173,7 @@ export function downloadPDF(opts: {
       doc.text("Pharmacy Management System", 92, 47);
       doc.setFont("helvetica", "bold");
       doc.setFontSize(11);
-      doc.text(opts.title, W - 40, 32, { align: "right" });
+      doc.text(cell(opts.title), W - 40, 32, { align: "right" });
       doc.setFont("helvetica", "normal");
       doc.setFontSize(8.5);
       doc.text(new Date().toLocaleString("en-IN"), W - 40, 47, { align: "right" });
@@ -152,7 +182,7 @@ export function downloadPDF(opts: {
       if (opts.subtitle) {
         doc.setTextColor(100, 116, 139);
         doc.setFontSize(9);
-        doc.text(opts.subtitle, 40, startY);
+        doc.text(cell(opts.subtitle), 40, startY);
         startY += 14;
       }
 
@@ -184,18 +214,21 @@ export function downloadPDF(opts: {
         opts.footer.forEach((f, i) => {
           doc.setTextColor(71, 85, 105);
           doc.setFont("helvetica", "normal");
-          doc.text(f.label, W - 288, fy + i * 16);
+          doc.text(cell(f.label), W - 288, fy + i * 16);
           doc.setTextColor(2, 132, 199);
           doc.setFont("helvetica", "bold");
           doc.text(cell(f.value), W - 52, fy + i * 16, { align: "right" });
         });
       }
 
-      const name = opts.filename.endsWith(".pdf") ? opts.filename : `${opts.filename}.pdf`;
+      const rawName = sanitizeFilename(opts.filename, "report");
+      const name = rawName.endsWith(".pdf") ? rawName : `${rawName}.pdf`;
       doc.save(name);
       flashToast(`📄 ${name.replace(/\.pdf$/i, "")} downloaded`);
     })
-  );
+  ).catch(() => {
+    flashToast("Could not generate PDF report", "warn");
+  });
 }
 
 /* Captures the live on-screen invoice node and paginates it into a PDF Blob,

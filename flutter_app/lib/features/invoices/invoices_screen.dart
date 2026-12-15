@@ -26,7 +26,7 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
     final buf = StringBuffer('Invoice,Date,Patient,Phone,Payment,Subtotal,Discount,Total\n');
     for (final inv in items) {
       buf.writeln(
-        '"${inv.number}","${inv.date}","${inv.patientName.replaceAll('"', '""')}","${inv.patientPhone ?? ''}","${inv.paymentMethod ?? 'cash'}",${inv.subtotal.toStringAsFixed(2)},${inv.discount.toStringAsFixed(2)},${inv.total.toStringAsFixed(2)}',
+        '${csvEscape(inv.number)},${csvEscape(inv.date)},${csvEscape(inv.patientName)},${csvEscape(inv.patientPhone)},${csvEscape(inv.paymentMethod ?? 'cash')},${inv.subtotal.toStringAsFixed(2)},${inv.discount.toStringAsFixed(2)},${inv.total.toStringAsFixed(2)}',
       );
     }
     final saved = await exportTextDocument(

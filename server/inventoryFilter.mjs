@@ -13,7 +13,9 @@ export function filterMedicines(medicines = [], filterType = "all") {
     case "low":
       return medicines.filter((m) => {
         const stock = Number(m && m.stock) || 0;
-        const minStock = Number(m && m.minStock) || 10;
+        const hasMin = m && m.minStock !== undefined && m.minStock !== null && m.minStock !== "";
+        const rawMin = hasMin ? Number(m.minStock) : 10;
+        const minStock = Number.isFinite(rawMin) && rawMin >= 0 ? rawMin : 10;
         return stock > 0 && stock <= minStock;
       });
     case "expired": {

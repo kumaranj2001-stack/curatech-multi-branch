@@ -42,10 +42,11 @@ export function calculateBillingTotals(
 
   subtotal = round2(subtotal);
 
-  const safeDiscountVal = Math.max(0, Number(discountValue) || 0);
+  const rawDiscVal = Number(discountValue);
+  const safeDiscountVal = Number.isFinite(rawDiscVal) ? Math.max(0, rawDiscVal) : 0;
   let discount = 0;
   if (discountType === "percent") {
-    discount = round2((subtotal * safeDiscountVal) / 100);
+    discount = round2((subtotal * Math.min(100, safeDiscountVal)) / 100);
   } else {
     discount = round2(Math.min(subtotal, safeDiscountVal));
   }
@@ -59,7 +60,7 @@ export function calculateBillingTotals(
     discount,
     taxAmount,
     total,
-    grandTotal: subtotal,
+    grandTotal: total,
     items: processedItems,
   };
 }

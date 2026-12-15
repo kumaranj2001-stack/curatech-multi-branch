@@ -4,6 +4,9 @@
  * Admin, Super Admin, and Staff are completely disallowed from creating branches.
  */
 
+import crypto from "node:crypto";
+import { isValidDocumentId } from "./securityMiddleware.mjs";
+
 export function isBranchCreatorRole(role) {
   if (!role) return false;
   return String(role).trim().toLowerCase() === "developer";
@@ -24,8 +27,12 @@ export function validateBranchPayload(payload) {
     errors.push("Branch code must be 2-20 alphanumeric characters");
   }
 
+  if (payload.id !== undefined && !isValidDocumentId(String(payload.id))) {
+    errors.push("Invalid branch identifier format");
+  }
+
   const cleaned = {
-    id: payload.id || `br_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    id: payload.id ? String(payload.id).trim() : `br_${crypto.randomUUID()}`,
     name,
     code,
     storeName: String(payload.storeName || "").trim(),
@@ -57,8 +64,15 @@ export function createBranch(payload, existingBranches = [], role = "") {
     throw err;
   }
 
+  const duplicateId = existingBranches.find((b) => b.id === validation.cleaned.id);
+  if (duplicateId) {
+    const err = new Error(`Branch ID "${validation.cleaned.id}" already exists`);
+    err.statusCode = 409;
+    throw err;
+  }
+
   const duplicateCode = existingBranches.find(
-    (b) => b.code?.toUpperCase() === validation.cleaned.code && b.id !== validation.cleaned.id
+    (b) => b.code?.toUpperCase() === validation.cleaned.code
   );
   if (duplicateCode) {
     const err = new Error(`Branch code "${validation.cleaned.code}" already exists`);
@@ -87,20 +101,41 @@ export function updateBranch(id, patch, existingBranches = [], role = "") {
     throw err;
   }
 
-  // If code is being changed, ensure uniqueness
-  const updatedCode = patch.code ? String(patch.code).trim().toUpperCase() : current.code;
-  if (patch.code && updatedCode !== current.code) {
-    const duplicate = existingBranches.find((b) => b.id !== id && b.code?.toUpperCase() === updatedCode);
-    if (duplicate) {
-      const err = new Error(`Branch code "${updatedCode}" is already in use by another branch.`);
+  // If name is being changed, ensure non-empty
+  let updatedName = current.name;
+  if (patch.name !== undefined) {
+    const trimmed = String(patch.name).trim();
+    if (!trimmed) {
+      const err = new Error("Branch name cannot be empty.");
       err.statusCode = 400;
       throw err;
     }
+    updatedName = trimmed;
+  }
+
+  // If code is being changed, validate format & uniqueness
+  let updatedCode = current.code;
+  if (patch.code !== undefined) {
+    const nextCode = String(patch.code).trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{2,20}$/.test(nextCode)) {
+      const err = new Error("Branch code must be 2-20 alphanumeric characters");
+      err.statusCode = 400;
+      throw err;
+    }
+    if (nextCode !== current.code) {
+      const duplicate = existingBranches.find((b) => b.id !== id && b.code?.toUpperCase() === nextCode);
+      if (duplicate) {
+        const err = new Error(`Branch code "${nextCode}" is already in use by another branch.`);
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+    updatedCode = nextCode;
   }
 
   const updatedBranch = {
     ...current,
-    name: patch.name ? String(patch.name).trim() : current.name,
+    name: updatedName,
     code: updatedCode,
     storeName: patch.storeName !== undefined ? String(patch.storeName).trim() : current.storeName,
     address: patch.address !== undefined ? String(patch.address).trim() : current.address,

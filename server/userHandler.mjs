@@ -4,7 +4,8 @@
  * password resets, activation toggles, and deletion.
  */
 
-import { hashPassword, verifyPassword } from "./securityMiddleware.mjs";
+import crypto from "node:crypto";
+import { hashPassword, verifyPassword, isValidDocumentId } from "./securityMiddleware.mjs";
 
 export { hashPassword, verifyPassword };
 
@@ -16,7 +17,7 @@ export function validateUserPayload(payload = {}, isUpdate = false) {
   const errors = [];
   const username = sanitizeUsername(payload.username);
   const name = String(payload.name || "").trim();
-  const password = String(payload.password || "").trim();
+  const password = payload.password !== undefined ? String(payload.password) : "";
   const role = payload.role ? String(payload.role).trim().toLowerCase() : undefined;
 
   if (!isUpdate || payload.username !== undefined) {
@@ -29,8 +30,8 @@ export function validateUserPayload(payload = {}, isUpdate = false) {
   }
 
   if (!isUpdate || payload.password !== undefined) {
-    if (!password) errors.push("Password is required and cannot be empty.");
-    else if (password.length < 4) errors.push("Password must be at least 4 characters.");
+    if (!password || !password.trim()) errors.push("Password is required and cannot be empty.");
+    else if (password.length < 8) errors.push("Password must be at least 8 characters.");
   }
 
   if (role !== undefined) {
@@ -119,7 +120,18 @@ export function createUser(payload = {}, existingUsers = [], callerRole = "", pl
     throw err;
   }
 
-  const id = payload.id || `u_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  if (payload.id !== undefined && !isValidDocumentId(String(payload.id))) {
+    const err = new Error("Invalid user identifier format.");
+    err.statusCode = 400;
+    throw err;
+  }
+  const id = payload.id ? String(payload.id).trim() : `u_${crypto.randomUUID()}`;
+  const duplicateId = existingUsers.find((u) => u && u.id === id);
+  if (duplicateId) {
+    const err = new Error(`User ID '${id}' already exists.`);
+    err.statusCode = 409;
+    throw err;
+  }
   const newUser = {
     id,
     username,
@@ -134,28 +146,17 @@ export function createUser(payload = {}, existingUsers = [], callerRole = "", pl
 
   return {
     success: true,
-    user: newUser,
-    users: [newUser, ...existingUsers],
+    user: sanitizeUserOutput(newUser),
+    _persistUser: newUser,
+    users: [sanitizeUserOutput(newUser), ...existingUsers.map((u) => sanitizeUserOutput(u))],
   };
 }
 
 export function updateUser(id, patch = {}, existingUsers = [], callerRole = "") {
-  if (!id) {
-    const err = new Error("User ID is required for update.");
+  if (!id || !isValidDocumentId(String(id))) {
+    const err = new Error("Valid User ID is required for update.");
     err.statusCode = 400;
     throw err;
-  }
-
-  const isDevCaller = String(callerRole || "").trim().toLowerCase() === "developer";
-  if (!isDevCaller) {
-    // Non-developers (Super Admin, Admin) are strictly capped at toggling account status between Active and Deactivated
-    const patchKeys = Object.keys(patch).filter((k) => k !== "role" && k !== "users" && k !== "id");
-    const hasRestrictedField = patchKeys.some((k) => k !== "active");
-    if (hasRestrictedField) {
-      const err = new Error("Access Denied: Only Developer can modify user credentials and profile details. Super Admins and Admins can only toggle active status.");
-      err.statusCode = 403;
-      throw err;
-    }
   }
 
   const userIndex = existingUsers.findIndex((u) => u && u.id === id);
@@ -166,6 +167,22 @@ export function updateUser(id, patch = {}, existingUsers = [], callerRole = "") 
   }
 
   const current = existingUsers[userIndex];
+  const isDevCaller = String(callerRole || "").trim().toLowerCase() === "developer";
+  if (!isDevCaller) {
+    if (current.role === "developer" || current.role === "superadmin" || current.username === "curatech" || current.username === "guru") {
+      const err = new Error("Access Denied: Only Developer can modify Developer or Super Admin accounts.");
+      err.statusCode = 403;
+      throw err;
+    }
+    // Non-developers (Super Admin, Admin) are strictly capped at toggling account status between Active and Deactivated
+    const patchKeys = Object.keys(patch).filter((k) => k !== "users" && k !== "id");
+    const hasRestrictedField = patchKeys.some((k) => k !== "active");
+    if (hasRestrictedField) {
+      const err = new Error("Access Denied: Only Developer can modify user credentials, roles, and profile details. Super Admins and Admins can only toggle active status.");
+      err.statusCode = 403;
+      throw err;
+    }
+  }
   const validation = validateUserPayload(patch, true);
   if (!validation.valid) {
     const err = new Error(validation.errors.join("; "));
@@ -188,7 +205,7 @@ export function updateUser(id, patch = {}, existingUsers = [], callerRole = "") 
     ...(patch.name !== undefined ? { name: validation.cleaned.name } : {}),
     ...(patch.username !== undefined ? { username: newUsername } : {}),
     ...(patch.password !== undefined ? { password: hashPassword(validation.cleaned.password) } : {}),
-    ...(patch.role !== undefined ? { role: validation.cleaned.role } : {}),
+    ...(isDevCaller && patch.role !== undefined ? { role: validation.cleaned.role } : {}),
     ...(patch.branchId !== undefined ? { branchId: patch.branchId ? String(patch.branchId).trim() : undefined } : {}),
     ...(patch.active !== undefined ? { active: Boolean(patch.active) } : {}),
     updatedAt: new Date().toISOString(),
@@ -199,8 +216,9 @@ export function updateUser(id, patch = {}, existingUsers = [], callerRole = "") 
 
   return {
     success: true,
-    user: updatedUser,
-    users: nextUsers,
+    user: sanitizeUserOutput(updatedUser),
+    _persistUser: updatedUser,
+    users: nextUsers.map((u) => sanitizeUserOutput(u)),
   };
 }
 
@@ -237,8 +255,8 @@ export function deleteUser(id, existingUsers = [], callerRole = "") {
   return {
     success: true,
     deletedId: id,
-    deletedUser: target,
-    users: nextUsers,
+    deletedUser: sanitizeUserOutput(target),
+    users: nextUsers.map((u) => sanitizeUserOutput(u)),
   };
 }
 

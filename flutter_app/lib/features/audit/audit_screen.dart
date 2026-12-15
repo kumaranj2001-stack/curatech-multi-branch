@@ -21,7 +21,7 @@ class AuditScreen extends StatelessWidget {
               : () async {
                   final csv = StringBuffer('Timestamp,User,Action,Details\n');
                   for (final e in entries) {
-                    csv.writeln('"${e.timestamp}","${e.user}","${e.action}","${(e.details ?? '').replaceAll('"', '""')}"');
+                    csv.writeln('${csvEscape(e.timestamp)},${csvEscape(e.user)},${csvEscape(e.action)},${csvEscape(e.details)}');
                   }
                   final path = await exportTextDocument(
                     filename: 'curatech-audit-${todayIsoDate()}.csv',
