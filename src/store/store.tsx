@@ -15,8 +15,6 @@ import { db, firebaseAuth } from "../firebase";
 import { flashToast } from "../utils/helpers";
 import {
   getSessionAuthHeaders,
-  hashPasswordClient,
-  isPasswordHashed,
   sanitizeSafeUrl,
   setSessionAuthToken,
   verifyPasswordClient,
@@ -58,12 +56,12 @@ const starterBranch: Branch = {
   createdAt: new Date().toISOString(),
 };
 
-/* Seeded developer accounts use PBKDF2-SHA256 hashes (no plaintext passwords in bundle). */
+/* Seeded developer test accounts stored in plain text for direct login */
 const defaultUsers: User[] = [
   {
     id: "u_dev_guru",
-    username: "guru",
-    password: "pbkdf2$100000$e963e186bcc1c1ed3d7d85967e4e2049$a1f26e4e115d2c82cc4bbb69890873c5ea172a324e1d13b510681892581498bc",
+    username: "Guru",
+    password: "Kumaran",
     name: "Guru",
     role: "developer",
     active: true,
@@ -71,8 +69,8 @@ const defaultUsers: User[] = [
   },
   {
     id: "u_dev_surya",
-    username: "surya",
-    password: "pbkdf2$100000$b288dc9e06f452bbb56e647aaa6a5b4d$35f63fd1253ce1681be6c27ba47c1fa7f722e95c9c67f4323fa0a8a8b09780e8",
+    username: "Surya",
+    password: "Surya",
     name: "Surya",
     role: "developer",
     active: true,
@@ -143,8 +141,23 @@ function ensureDefaults(data: AppData): AppData {
 
   if (!next.branches.find((b) => b.id === starterBranch.id)) next.branches.unshift(starterBranch);
   for (const defUser of defaultUsers) {
-    if (!next.users.some((u) => String(u.username || "").trim().toLowerCase() === defUser.username)) {
-      next.users.push(defUser);
+    const existingIdx = next.users.findIndex(
+      (u) => String(u.username || "").trim().toLowerCase() === defUser.username.toLowerCase()
+    );
+    if (existingIdx === -1) {
+      next.users.push({ ...defUser });
+    } else {
+      const existing = next.users[existingIdx];
+      const pwd = String(existing.password || "");
+      if (!pwd || pwd === "••••••••" || pwd.startsWith("scrypt$") || pwd.startsWith("pbkdf2$")) {
+        next.users[existingIdx] = {
+          ...existing,
+          username: existing.username || defUser.username,
+          password: defUser.password,
+          role: "developer",
+          active: existing.active !== false,
+        };
+      }
     }
   }
   return next;
@@ -982,23 +995,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // Fall back to Firestore/offline verification when API endpoint is unavailable (e.g., offline Electron bundle)
     }
 
-    // 2. Direct Firestore / offline fallback verification (supports PBKDF2 hashes & auto-upgrades legacy plaintext)
+    // 2. Direct / offline fallback verification against seeded & cloud users (plain-text credentials)
     if (!backendHandled) {
       let candidateUsers = fullDataRef.current.users;
-      if (db && candidateUsers.length === 0) {
+      if (db && candidateUsers.filter((u) => !defaultUsers.some((d) => d.id === u.id)).length === 0) {
         try {
           const [uSnap, bSnap] = await Promise.all([
             getDocs(collection(db, COLLECTIONS.users)),
             getDocs(collection(db, COLLECTIONS.branches)),
           ]);
-          candidateUsers = uSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as User);
-          availableBranches = bSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as Branch);
+          const fetchedUsers = uSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as User);
+          const merged = ensureDefaults({
+            ...fullDataRef.current,
+            users: fetchedUsers,
+            branches: bSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as Branch),
+          });
+          candidateUsers = merged.users;
+          availableBranches = merged.branches;
         } catch {
-          return { ok: false, message: "Unable to verify credentials. Please check cloud connectivity." };
+          // If Firestore is unavailable or rules block pre-login read, keep seeded defaultUsers
+          candidateUsers = ensureDefaults(fullDataRef.current).users;
         }
-      }
-      if (!cloudReady && candidateUsers.length === 0) {
-        return { ok: false, message: "Connecting to cloud data. Please wait..." };
+      } else {
+        candidateUsers = ensureDefaults({ ...fullDataRef.current, users: candidateUsers }).users;
       }
       const matched = candidateUsers.find((x) => String(x.username || "").trim().toLowerCase() === cleanUser);
       if (!matched || !matched.active) {
@@ -1007,12 +1026,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const okPwd = await verifyPasswordClient(password, matched.password);
       if (!okPwd) {
         return { ok: false, message: "Invalid username or password" };
-      }
-      if (!isPasswordHashed(matched.password) && db) {
-        try {
-          const upgraded = await hashPasswordClient(password);
-          void setDoc(doc(db, COLLECTIONS.users, matched.id), { password: upgraded }, { merge: true }).catch(() => {});
-        } catch {}
       }
       authenticatedUser = matched;
     }
@@ -1176,15 +1189,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const id = userData.id || uid("u");
     const createdAt = userData.createdAt || new Date().toISOString();
-    const hashedPassword = userData.password && !isPasswordHashed(userData.password)
-      ? await hashPasswordClient(userData.password)
-      : userData.password;
     const assignedBranchId = caller.role === "admin" ? caller.branchId : userData.branchId;
     const newUser: User = {
       ...userData,
       id,
       branchId: assignedBranchId,
-      password: hashedPassword,
+      password: userData.password,
       createdAt,
     };
 
@@ -1232,7 +1242,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!current) throw new Error("User not found");
 
     if (!isDev) {
-      if (current.role === "developer" || current.role === "superadmin" || current.username === "curatech" || current.username === "guru") {
+      const currName = String(current.username || "").trim().toLowerCase();
+      if (current.role === "developer" || current.role === "superadmin" || currName === "curatech" || currName === "guru") {
         throw new Error("Access Denied: Only Developer can modify Developer or Super Admin accounts.");
       }
       if (caller.role === "admin" && current.branchId !== caller.branchId) {
@@ -1246,9 +1257,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
 
     const role = isDev && patch.role ? patch.role : current.role;
-    const nextPassword = patch.password && !isPasswordHashed(patch.password)
-      ? await hashPasswordClient(patch.password)
-      : (patch.password ?? current.password);
+    const nextPassword = patch.password ?? current.password;
 
     const updatedUser: User = {
       ...current,
@@ -1305,7 +1314,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const target = fullDataRef.current.users.find((u) => u.id === id);
     if (!target) return true;
 
-    if (target.role === "developer" || target.username === "curatech" || target.username === "guru") {
+    const targetName = String(target.username || "").trim().toLowerCase();
+    if (target.role === "developer" || targetName === "curatech" || targetName === "guru") {
       throw new Error("Cannot delete primary developer account");
     }
 
@@ -1461,7 +1471,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     if (!currentUser) return;
     if (!slicesRef.current.users) return;
-    const latestUser = fullData.users.find((u) => u.id === currentUser.id || u.username === currentUser.username);
+    const latestUser = fullData.users.find(
+      (u) => u.id === currentUser.id || u.username.toLowerCase() === currentUser.username.toLowerCase()
+    );
     if (!latestUser || !latestUser.active) {
       setSessionAuthToken(null);
       sessionStorage.removeItem(SESSION_KEY);

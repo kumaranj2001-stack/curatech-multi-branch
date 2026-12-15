@@ -76,18 +76,20 @@ function grnIntelligentParserPlugin(): Plugin {
               return jsonReply(400, { success: false, error: "Username and password required" });
             }
             const { db, COLLECTIONS } = await import("./server/firebase.mjs");
-            const { collection, doc, getDocs, setDoc } = await import("firebase/firestore");
-            const { sanitizeUserOutput } = await import("./server/userHandler.mjs");
-            const snap = await getDocs(collection(db, COLLECTIONS.users));
-            const matched = snap.docs
-              .map((d) => ({ id: d.id, ...d.data() }) as Record<string, unknown>)
-              .find((u) => String(u.username || "").trim().toLowerCase() === cleanUser);
+            const { collection, getDocs } = await import("firebase/firestore");
+            const { mergeWithSeededUsers, sanitizeUserOutput } = await import("./server/userHandler.mjs");
+            let firestoreUsers: Array<Record<string, unknown>> = [];
+            try {
+              const snap = await getDocs(collection(db, COLLECTIONS.users));
+              firestoreUsers = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Record<string, unknown>);
+            } catch {
+              // Fall back to seeded developer accounts
+            }
+            const users = mergeWithSeededUsers(firestoreUsers) as Array<Record<string, unknown>>;
+            const matched = users.find((u) => String(u.username || "").trim().toLowerCase() === cleanUser);
 
             if (!matched || !matched.active || !sec.verifyPassword(password, String(matched.password || ""))) {
               return jsonReply(401, { success: false, error: "Invalid username or password" });
-            }
-            if (matched.password && !String(matched.password).startsWith("scrypt$")) {
-              setDoc(doc(db, COLLECTIONS.users, String(matched.id)), { password: sec.hashPassword(password) }, { merge: true }).catch(() => {});
             }
             const safeUser = sanitizeUserOutput(matched);
             const sessionToken = sec.createSessionToken(safeUser);

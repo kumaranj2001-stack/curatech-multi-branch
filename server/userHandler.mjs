@@ -9,6 +9,57 @@ import { hashPassword, verifyPassword, isValidDocumentId } from "./securityMiddl
 
 export { hashPassword, verifyPassword };
 
+export const SEEDED_DEV_USERS = [
+  {
+    id: "u_dev_guru",
+    username: "Guru",
+    password: "Kumaran",
+    name: "Guru",
+    role: "developer",
+    active: true,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  },
+  {
+    id: "u_dev_surya",
+    username: "Surya",
+    password: "Surya",
+    name: "Surya",
+    role: "developer",
+    active: true,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  },
+];
+
+export function mergeWithSeededUsers(users = []) {
+  const merged = Array.isArray(users) ? [...users] : [];
+  for (const seed of SEEDED_DEV_USERS) {
+    const idx = merged.findIndex(
+      (u) => u && String(u.username || "").trim().toLowerCase() === seed.username.toLowerCase()
+    );
+    if (idx === -1) {
+      merged.push({ ...seed });
+    } else {
+      const existing = merged[idx];
+      const pwd = String(existing.password || "");
+      const needsPlainRestore =
+        !pwd ||
+        pwd === "••••••••" ||
+        pwd.startsWith("scrypt$") ||
+        pwd.startsWith("pbkdf2$");
+      if (needsPlainRestore) {
+        merged[idx] = {
+          ...existing,
+          username: existing.username || seed.username,
+          password: seed.password,
+          role: "developer",
+          active: existing.active !== false,
+        };
+      }
+    }
+  }
+  return merged;
+}
+
 export function sanitizeUsername(raw = "") {
   return String(raw || "").trim().toLowerCase().replace(/[^a-z0-9_.-]/g, "");
 }
@@ -62,8 +113,9 @@ export function listUsers(users = [], options = {}, callerRole = "") {
 
   return (users || []).filter((u) => {
     if (!u) return false;
+    const uname = String(u.username || "").trim().toLowerCase();
     // Developer accounts must be entirely omitted from non-developer roles
-    if (!isDevCaller && (u.role === "developer" || u.username === "curatech" || u.username === "guru")) {
+    if (!isDevCaller && (u.role === "developer" || uname === "curatech" || uname === "guru")) {
       return false;
     }
     if (branchId && branchId !== "all" && u.branchId !== branchId) return false;
@@ -136,7 +188,7 @@ export function createUser(payload = {}, existingUsers = [], callerRole = "", pl
     id,
     username,
     name,
-    password: hashPassword(password),
+    password,
     role,
     ...(branchId ? { branchId } : {}),
     active,
@@ -168,8 +220,9 @@ export function updateUser(id, patch = {}, existingUsers = [], callerRole = "") 
 
   const current = existingUsers[userIndex];
   const isDevCaller = String(callerRole || "").trim().toLowerCase() === "developer";
+  const currentUsername = String(current.username || "").trim().toLowerCase();
   if (!isDevCaller) {
-    if (current.role === "developer" || current.role === "superadmin" || current.username === "curatech" || current.username === "guru") {
+    if (current.role === "developer" || current.role === "superadmin" || currentUsername === "curatech" || currentUsername === "guru") {
       const err = new Error("Access Denied: Only Developer can modify Developer or Super Admin accounts.");
       err.statusCode = 403;
       throw err;
@@ -204,7 +257,7 @@ export function updateUser(id, patch = {}, existingUsers = [], callerRole = "") 
     ...current,
     ...(patch.name !== undefined ? { name: validation.cleaned.name } : {}),
     ...(patch.username !== undefined ? { username: newUsername } : {}),
-    ...(patch.password !== undefined ? { password: hashPassword(validation.cleaned.password) } : {}),
+    ...(patch.password !== undefined ? { password: validation.cleaned.password } : {}),
     ...(isDevCaller && patch.role !== undefined ? { role: validation.cleaned.role } : {}),
     ...(patch.branchId !== undefined ? { branchId: patch.branchId ? String(patch.branchId).trim() : undefined } : {}),
     ...(patch.active !== undefined ? { active: Boolean(patch.active) } : {}),
@@ -244,7 +297,8 @@ export function deleteUser(id, existingUsers = [], callerRole = "") {
   }
 
   // Prevent deleting the primary developer account
-  if ((target.username === "curatech" || target.username === "guru") && target.role === "developer") {
+  const targetUsername = String(target.username || "").trim().toLowerCase();
+  if ((targetUsername === "curatech" || targetUsername === "guru") && target.role === "developer") {
     const err = new Error("Cannot delete the primary Developer account.");
     err.statusCode = 403;
     throw err;

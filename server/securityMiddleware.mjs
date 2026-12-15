@@ -371,51 +371,14 @@ export function sendCompressedJson(req, res, statusCode, data, headers = {}) {
   res.end(jsonStr);
 }
 
-/* ── 8. Cryptographic Password Hashing & Timing-Safe Verification ───────── */
+/* ── 8. Password Verification (Plain-Text Mode) ──────────────────────────── */
 export function hashPassword(plainPassword) {
-  if (!plainPassword) return "";
-  const salt = crypto.randomBytes(16).toString("hex");
-  const hash = crypto.scryptSync(plainPassword, salt, 64).toString("hex");
-  return `scrypt$${salt}$${hash}`;
+  return plainPassword ? String(plainPassword) : "";
 }
 
 export function verifyPassword(plainPassword, storedPassword) {
   if (!storedPassword || !plainPassword) return false;
   if (typeof storedPassword !== "string" || typeof plainPassword !== "string") return false;
-  if (storedPassword.startsWith("scrypt$")) {
-    const parts = storedPassword.split("$");
-    if (parts.length !== 3) return false;
-    const [, salt, expectedHash] = parts;
-    if (!salt || !expectedHash || !/^[0-9a-f]+$/i.test(expectedHash) || expectedHash.length % 2 !== 0) {
-      return false;
-    }
-    try {
-      const actualBuf = crypto.scryptSync(plainPassword, salt, 64);
-      const expectedBuf = Buffer.from(expectedHash, "hex");
-      if (actualBuf.length !== expectedBuf.length) return false;
-      return crypto.timingSafeEqual(actualBuf, expectedBuf);
-    } catch {
-      return false;
-    }
-  }
-  if (storedPassword.startsWith("pbkdf2$")) {
-    const parts = storedPassword.split("$");
-    if (parts.length !== 4) return false;
-    const [, iterRaw, salt, expectedHash] = parts;
-    const iterations = Number(iterRaw);
-    if (!Number.isInteger(iterations) || iterations < 10000 || !salt || !/^[0-9a-f]+$/i.test(expectedHash)) {
-      return false;
-    }
-    try {
-      const actualBuf = crypto.pbkdf2Sync(plainPassword, salt, iterations, 32, "sha256");
-      const expectedBuf = Buffer.from(expectedHash, "hex");
-      if (actualBuf.length !== expectedBuf.length) return false;
-      return crypto.timingSafeEqual(actualBuf, expectedBuf);
-    } catch {
-      return false;
-    }
-  }
-  // Constant-time fallback for existing legacy plaintext passwords
   const a = Buffer.from(plainPassword);
   const b = Buffer.from(storedPassword);
   if (a.length !== b.length) return false;

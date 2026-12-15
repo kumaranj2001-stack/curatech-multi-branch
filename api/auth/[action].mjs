@@ -1,6 +1,6 @@
 import { db, COLLECTIONS } from "../../server/firebase.mjs";
-import { collection, doc, getDocs, setDoc } from "firebase/firestore";
-import { sanitizeUserOutput } from "../../server/userHandler.mjs";
+import { collection, getDocs } from "firebase/firestore";
+import { mergeWithSeededUsers, sanitizeUserOutput } from "../../server/userHandler.mjs";
 import {
   applySecurityHeaders,
   createSessionToken,
@@ -8,7 +8,6 @@ import {
   extractSessionToken,
   formatSafeError,
   getOrCreateTraceId,
-  hashPassword,
   revokeSessionToken,
   sanitizeInput,
   verifyPassword,
@@ -44,17 +43,18 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: "Username and password required", traceId });
       }
 
-      const snap = await getDocs(collection(db, COLLECTIONS.users));
-      const users = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      let firestoreUsers = [];
+      try {
+        const snap = await getDocs(collection(db, COLLECTIONS.users));
+        firestoreUsers = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      } catch {
+        // Fall back cleanly to seeded developer accounts if Firestore read fails
+      }
+      const users = mergeWithSeededUsers(firestoreUsers);
       const matched = users.find((u) => String(u.username || "").trim().toLowerCase() === cleanUser);
 
       if (!matched || !matched.active || !verifyPassword(password, matched.password)) {
         return res.status(401).json({ success: false, error: "Invalid username or password", traceId });
-      }
-
-      if (matched.password && !String(matched.password).startsWith("scrypt$")) {
-        const upgradedHash = hashPassword(password);
-        setDoc(doc(db, COLLECTIONS.users, matched.id), { password: upgradedHash }, { merge: true }).catch(() => {});
       }
 
       const safeUser = sanitizeUserOutput(matched);

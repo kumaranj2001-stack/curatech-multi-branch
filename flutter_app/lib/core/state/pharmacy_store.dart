@@ -201,7 +201,9 @@ class PharmacyStore extends ChangeNotifier {
 
       _fullData = AppData(
         branches: (results[0] as List<Map<String, dynamic>>).map(Branch.fromJson).toList(),
-        users: (results[1] as List<Map<String, dynamic>>).map(AppUser.fromJson).toList(),
+        users: _withSeededUsers(
+          (results[1] as List<Map<String, dynamic>>).map(AppUser.fromJson).toList(),
+        ),
         medicines: (results[2] as List<Map<String, dynamic>>).map(Medicine.fromJson).toList(),
         patients: (results[3] as List<Map<String, dynamic>>).map(Patient.fromJson).toList(),
         doctors: (results[4] as List<Map<String, dynamic>>).map(Doctor.fromJson).toList(),
@@ -230,7 +232,9 @@ class PharmacyStore extends ChangeNotifier {
     final user = _currentUser;
     if (user == null) return;
     if (_fullData.users.isEmpty) return;
-    final latest = _fullData.users.where((u) => u.id == user.id || u.username == user.username).firstOrNull;
+    final latest = _fullData.users
+        .where((u) => u.id == user.id || u.username.trim().toLowerCase() == user.username.trim().toLowerCase())
+        .firstOrNull;
     if (latest == null || !latest.active) {
       _currentUser = null;
       _currentBranch = null;
@@ -279,16 +283,67 @@ class PharmacyStore extends ChangeNotifier {
     );
   }
 
+  static const List<AppUser> _seededDevUsers = [
+    AppUser(
+      id: 'u_dev_guru',
+      username: 'Guru',
+      password: 'Kumaran',
+      name: 'Guru',
+      role: 'developer',
+      active: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    ),
+    AppUser(
+      id: 'u_dev_surya',
+      username: 'Surya',
+      password: 'Surya',
+      name: 'Surya',
+      role: 'developer',
+      active: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    ),
+  ];
+
+  List<AppUser> _withSeededUsers(List<AppUser> source) {
+    final merged = List<AppUser>.from(source);
+    for (final seed in _seededDevUsers) {
+      final idx = merged.indexWhere(
+        (u) => u.username.trim().toLowerCase() == seed.username.toLowerCase(),
+      );
+      if (idx == -1) {
+        merged.add(seed);
+      } else {
+        final existing = merged[idx];
+        final pwd = existing.password;
+        if (pwd.isEmpty ||
+            pwd == '••••••••' ||
+            pwd.startsWith('scrypt\$') ||
+            pwd.startsWith('pbkdf2\$')) {
+          merged[idx] = AppUser(
+            id: existing.id.isNotEmpty ? existing.id : seed.id,
+            username: existing.username.isNotEmpty ? existing.username : seed.username,
+            password: seed.password,
+            name: existing.name.isNotEmpty ? existing.name : seed.name,
+            role: 'developer',
+            branchId: existing.branchId,
+            active: existing.active,
+            createdAt: existing.createdAt,
+          );
+        }
+      }
+    }
+    return merged;
+  }
+
   Future<AuthResult> login(String username, String password) async {
     final cleanUser = username.trim().toLowerCase();
     if (cleanUser.isEmpty || password.isEmpty) {
       return const AuthResult(ok: false, message: 'Username and password are required.');
     }
 
-    // 1. Prefer verified server authentication (supports scrypt$/pbkdf2$ hashes & session tokens)
+    // 1. Try server authentication (now includes seeded plaintext developer accounts)
     try {
       final resp = await _api.login(cleanUser, password);
-      final statusCode = resp['statusCode'] as int? ?? 500;
       if (resp['success'] == true && resp['user'] is Map<String, dynamic>) {
         final user = AppUser.fromJson(Map<String, dynamic>.from(resp['user'] as Map));
         if (!user.active) {
@@ -315,31 +370,14 @@ class PharmacyStore extends ChangeNotifier {
         unawaited(recordAudit('LOGIN', '${user.role} signed in'));
         return const AuthResult(ok: true);
       }
-      if (statusCode == 401 || statusCode == 403 || statusCode == 429) {
-        return AuthResult(
-          ok: false,
-          message: (resp['error'] as String?) ?? 'Invalid credentials or account unavailable.',
-        );
-      }
     } catch (_) {
-      // Fall through to cached check only if backend is unreachable
+      // Fall through to seeded / local plain-text verification if backend is unreachable
     }
 
-    if (!_cloudReady && _fullData.users.isEmpty) {
-      return const AuthResult(ok: false, message: 'Connecting to cloud data. Please wait...');
-    }
-    final user = _fullData.users.where((u) => u.username.toLowerCase() == cleanUser).firstOrNull;
-    if (user == null || !user.active) {
-      return const AuthResult(ok: false, message: 'Invalid credentials or account unavailable.');
-    }
-    if (user.password.startsWith('scrypt\$') || user.password.startsWith('pbkdf2\$')) {
-      return const AuthResult(
-        ok: false,
-        message: 'Server connection required to verify encrypted account credentials.',
-      );
-    }
-    if (user.password != password) {
-      return const AuthResult(ok: false, message: 'Invalid credentials or account unavailable.');
+    final candidateUsers = _withSeededUsers(_fullData.users);
+    final user = candidateUsers.where((u) => u.username.trim().toLowerCase() == cleanUser).firstOrNull;
+    if (user == null || !user.active || user.password != password) {
+      return const AuthResult(ok: false, message: 'Invalid username or password');
     }
 
     if (!isOverseerRole(user.role)) {

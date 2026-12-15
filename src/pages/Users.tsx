@@ -45,7 +45,10 @@ const Users: React.FC = () => {
     let list = data.users;
     // Developer accounts must be entirely omitted from the view of Super Admins, Admins, and Staff
     if (!isDev) {
-      list = list.filter((u) => u.role !== "developer" && u.username !== "curatech" && u.username !== "guru");
+      list = list.filter((u) => {
+        const uname = String(u.username || "").trim().toLowerCase();
+        return u.role !== "developer" && uname !== "curatech" && uname !== "guru";
+      });
     }
     if (isDeveloper) {
       return branchFilter === "all" ? list : list.filter((u) => u.branchId === branchFilter);

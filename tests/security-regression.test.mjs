@@ -164,25 +164,23 @@ function requestJson(baseUrl, method, path, { headers = {}, body = undefined } =
   });
 }
 
-describe("Cryptographic & Session Controls", () => {
-  test("hashPassword & verifyPassword handle scrypt, malformed scrypt, and client pbkdf2 interop", async () => {
-    const scryptHash = hashPassword("CorrectHorse9!");
-    assert.equal(verifyPassword("CorrectHorse9!", scryptHash), true);
-    assert.equal(verifyPassword("WrongPass9!", scryptHash), false);
+describe("Password Plain-Text Mode & Session Controls", () => {
+  test("hashPassword & verifyPassword store plain text without salted hashes and verify seeded dev creds", async () => {
+    const stored = hashPassword("Kumaran");
+    assert.equal(stored, "Kumaran");
+    assert.equal(verifyPassword("Kumaran", stored), true);
+    assert.equal(verifyPassword("WrongPass9!", stored), false);
 
-    // Malformed scrypt hashes must return false cleanly without throwing RangeError
     assert.doesNotThrow(() => {
       assert.equal(verifyPassword("anything", "scrypt$bad$deadbeef"), false);
-      assert.equal(verifyPassword("anything", "scrypt$salt$nothex!!"), false);
-      assert.equal(verifyPassword("anything", "scrypt$salt$ab"), false);
+      assert.equal(verifyPassword("anything", "pbkdf2$100000$salt$deadbeef"), false);
     });
 
-    // Cross-platform WebCrypto PBKDF2 interop (client -> Node server verification)
-    const pbkdf2Hash = await clientSecurity.hashPasswordClient("PharmacyPass#2026");
-    assert.ok(pbkdf2Hash.startsWith("pbkdf2$100000$"));
-    assert.equal(await clientSecurity.verifyPasswordClient("PharmacyPass#2026", pbkdf2Hash), true);
-    assert.equal(verifyPassword("PharmacyPass#2026", pbkdf2Hash), true);
-    assert.equal(verifyPassword("WrongPassword1", pbkdf2Hash), false);
+    const clientStored = await clientSecurity.hashPasswordClient("Kumaran");
+    assert.equal(clientStored, "Kumaran");
+    assert.equal(clientSecurity.isPasswordHashed(clientStored), false);
+    assert.equal(await clientSecurity.verifyPasswordClient("Kumaran", clientStored), true);
+    assert.equal(await clientSecurity.verifyPasswordClient("WrongPassword", clientStored), false);
   });
 
   test("createSessionToken, verifySessionToken, and revokeSessionToken enforce expiration and revocation", () => {
@@ -236,7 +234,7 @@ describe("RBAC, Privilege Escalation & Sanitization Controls", () => {
     const toggled = updateUser("u_staff", { active: false }, users, "admin");
     assert.equal(toggled.user.password, "••••••••");
     assert.equal(toggled.user.active, false);
-    assert.ok(toggled._persistUser.password.startsWith("scrypt$"));
+    assert.equal(toggled._persistUser.password, "StaffPass1!");
 
     const devUpdated = updateUser("u_staff", { name: "Staff Updated", active: true }, users, "developer");
     assert.equal(devUpdated.user.password, "••••••••");
@@ -395,7 +393,6 @@ describe("Live Localhost HTTP Server Defensive Controls (Mocked DB)", () => {
     assert.equal(staffLogin.status, 200);
     assert.ok(staffLogin.body.token);
     assert.equal(staffLogin.body.user.password, "••••••••");
-    assert.equal(String(staffLogin.body.user.password).startsWith("scrypt$"), false);
     staffToken = staffLogin.body.token;
 
     const adminLogin = await requestJson(baseUrl, "POST", "/api/auth/login", {
@@ -403,6 +400,36 @@ describe("Live Localhost HTTP Server Defensive Controls (Mocked DB)", () => {
     });
     assert.equal(adminLogin.status, 200);
     adminToken = adminLogin.body.token;
+  });
+
+  test("Seeded developer accounts (Guru/Kumaran and Surya/Surya) authenticate directly in plain text even if DB holds stale salted hash", async () => {
+    ensureCol("gp_users").set("u_dev_guru", {
+      id: "u_dev_guru",
+      username: "guru",
+      password: "pbkdf2$100000$e963e186bcc1c1ed3d7d85967e4e2049$deadbeef",
+      name: "Guru",
+      role: "developer",
+      active: true,
+    });
+
+    const guruLogin = await requestJson(baseUrl, "POST", "/api/auth/login", {
+      body: { username: "Guru", password: "Kumaran" },
+    });
+    assert.equal(guruLogin.status, 200);
+    assert.equal(guruLogin.body.user.role, "developer");
+    assert.ok(guruLogin.body.token);
+
+    const suryaLogin = await requestJson(baseUrl, "POST", "/api/auth/login", {
+      body: { username: "Surya", password: "Surya" },
+    });
+    assert.equal(suryaLogin.status, 200);
+    assert.equal(suryaLogin.body.user.role, "developer");
+    assert.ok(suryaLogin.body.token);
+
+    const badGuru = await requestJson(baseUrl, "POST", "/api/auth/login", {
+      body: { username: "Guru", password: "WrongPassword" },
+    });
+    assert.equal(badGuru.status, 401);
   });
 
   after(async () => {

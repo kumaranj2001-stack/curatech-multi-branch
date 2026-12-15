@@ -112,86 +112,16 @@ export function getSessionAuthHeaders(extra: Record<string, string> = {}): Recor
   };
 }
 
-function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-function fromHex(hex: string): Uint8Array | null {
-  if (!hex || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) return null;
-  const out = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < out.length; i++) {
-    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  }
-  return out;
-}
-
-export function isPasswordHashed(stored: unknown): boolean {
-  if (typeof stored !== "string") return false;
-  return stored.startsWith("scrypt$") || stored.startsWith("pbkdf2$");
+export function isPasswordHashed(_stored: unknown): boolean {
+  return false;
 }
 
 export async function hashPasswordClient(plainPassword: string): Promise<string> {
-  if (!plainPassword) return "";
-  if (typeof crypto === "undefined" || !crypto.subtle) {
-    throw new Error("WebCrypto API unavailable for password hashing.");
-  }
-  const iterations = 100000;
-  const saltBytes = crypto.getRandomValues(new Uint8Array(16));
-  const saltHex = toHex(saltBytes);
-  const keyMaterial = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(plainPassword),
-    "PBKDF2",
-    false,
-    ["deriveBits"]
-  );
-  const derived = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt: new TextEncoder().encode(saltHex), iterations, hash: "SHA-256" },
-    keyMaterial,
-    256
-  );
-  return `pbkdf2$${iterations}$${saltHex}$${toHex(new Uint8Array(derived))}`;
+  return String(plainPassword ?? "");
 }
 
 export async function verifyPasswordClient(plainPassword: string, storedPassword: string): Promise<boolean> {
   if (!plainPassword || typeof storedPassword !== "string" || !storedPassword) return false;
-  if (storedPassword.startsWith("pbkdf2$")) {
-    const parts = storedPassword.split("$");
-    if (parts.length !== 4 || typeof crypto === "undefined" || !crypto.subtle) return false;
-    const iterations = Number(parts[1]);
-    const salt = parts[2];
-    const expected = fromHex(parts[3]);
-    if (!Number.isInteger(iterations) || iterations < 10000 || !salt || !expected) return false;
-    try {
-      const keyMaterial = await crypto.subtle.importKey(
-        "raw",
-        new TextEncoder().encode(plainPassword),
-        "PBKDF2",
-        false,
-        ["deriveBits"]
-      );
-      const derived = new Uint8Array(
-        await crypto.subtle.deriveBits(
-          { name: "PBKDF2", salt: new TextEncoder().encode(salt), iterations, hash: "SHA-256" },
-          keyMaterial,
-          expected.length * 8
-        )
-      );
-      if (derived.length !== expected.length) return false;
-      let diff = 0;
-      for (let i = 0; i < derived.length; i++) diff |= derived[i] ^ expected[i];
-      return diff === 0;
-    } catch {
-      return false;
-    }
-  }
-  if (storedPassword.startsWith("scrypt$")) {
-    // scrypt hashes must be verified by the server (/api/auth/login)
-    return false;
-  }
-  // Legacy plaintext fallback (constant-length XOR loop)
   if (plainPassword.length !== storedPassword.length) return false;
   let diff = 0;
   for (let i = 0; i < plainPassword.length; i++) {

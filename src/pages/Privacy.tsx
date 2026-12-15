@@ -26,7 +26,7 @@ const SECTIONS = [
     icon: KeyRound,
     tone: "text-violet-600 bg-violet-50 dark:bg-violet-900/30",
     title: "Credentials & Activity Logs",
-    body: "User accounts use role-based access (Developer, Super Admin, Admin, Staff) with password hashing and session verification on supported backend endpoints. Key sign-ins, edits, approvals, and returns are recorded in an activity log visible to authorized oversight roles.",
+    body: "User accounts use role-based access (Developer, Super Admin, Admin, Staff) with session verification on supported backend endpoints. Key sign-ins, edits, approvals, and returns are recorded in an activity log visible to authorized oversight roles.",
   },
   {
     icon: Handshake,
